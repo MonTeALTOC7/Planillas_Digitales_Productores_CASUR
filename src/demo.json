@@ -1,0 +1,458 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Datos ficticios de trabajadores para demostración",
+  "workers": [
+    {
+      "code": "DEMO01",
+      "name": "Ana Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO02",
+      "name": "Bruno Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO03",
+      "name": "Carla Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO04",
+      "name": "Diego Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO05",
+      "name": "Elena Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO06",
+      "name": "Fabio Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO07",
+      "name": "Gabriela Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO08",
+      "name": "Hugo Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO09",
+      "name": "Iris Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO10",
+      "name": "Javier Ejemplo",
+      "active": true
+    },
+    {
+      "code": "DEMO11",
+      "name": "Karla Ejemplo",
+      "active": true
+    }
+  ],
+  "services": [
+    {
+      "labor": "ALR",
+      "laborName": "Alce de semilla resiembra",
+      "sap": "19074",
+      "name": "Cargue de semilla en manojo resiembra",
+      "unit": "MJO"
+    },
+    {
+      "labor": "ALR",
+      "laborName": "Alce de semilla resiembra",
+      "sap": "19074",
+      "name": "Cargue de semilla en manojo resiembra",
+      "unit": "PAQ"
+    },
+    {
+      "labor": "CDR",
+      "laborName": "Cargue y descargue resiembra",
+      "sap": "19073",
+      "name": "Cargue y descargue resiembra",
+      "unit": "MJO"
+    },
+    {
+      "labor": "CMN",
+      "laborName": "Control manual",
+      "sap": "16013",
+      "name": "Zacateo - Control Manual Malezas",
+      "unit": "HA"
+    },
+    {
+      "labor": "CQM",
+      "laborName": "Control Químico Malezas",
+      "sap": "32019",
+      "name": "Bomba Manual",
+      "unit": "HA"
+    },
+    {
+      "labor": "CQM",
+      "laborName": "Control Químico Malezas",
+      "sap": "17009",
+      "name": "Mezclero",
+      "unit": "D-H"
+    },
+    {
+      "labor": "CQP",
+      "laborName": "Control químico de plagas",
+      "sap": "24001",
+      "name": "Aplicación de insecticida para salivita",
+      "unit": "HA"
+    },
+    {
+      "labor": "CQP",
+      "laborName": "Control químico de plagas",
+      "sap": "17009",
+      "name": "Mezclero",
+      "unit": "D-H"
+    },
+    {
+      "labor": "CSR",
+      "laborName": "Corte de semilla resiembra",
+      "sap": "19014",
+      "name": "Corte semilla manojo resiembra",
+      "unit": "MJO"
+    },
+    {
+      "labor": "DEG",
+      "laborName": "Desagüe",
+      "sap": "21039",
+      "name": "Drenaje",
+      "unit": "D-H"
+    },
+    {
+      "labor": "DSR",
+      "laborName": "Descargue semilla resiembra",
+      "sap": "19071",
+      "name": "Entrada o sacada al hombro resiembra",
+      "unit": "MJO"
+    },
+    {
+      "labor": "ECR",
+      "laborName": "Elaborac. cajuel regada acomod y tapa de sem resie",
+      "sap": "19020",
+      "name": "Acomodada regada y tapada resiembra",
+      "unit": "MJO"
+    },
+    {
+      "labor": "GCO",
+      "laborName": "Gravedad convencional aplicación riego",
+      "sap": "21076",
+      "name": "Riego gravedad convencional",
+      "unit": "HA"
+    },
+    {
+      "labor": "IAP",
+      "laborName": "Instalación de accesorios para riego por pivote",
+      "sap": "21022",
+      "name": "Preparación riego pivote",
+      "unit": "D-H"
+    },
+    {
+      "labor": "MAC",
+      "laborName": "Manual crudo limpio",
+      "sap": "10005",
+      "name": "Basureo manual crudo limpio",
+      "unit": "HA"
+    },
+    {
+      "labor": "MAN",
+      "laborName": "Abonamiento Manual",
+      "sap": "12001",
+      "name": "Ayudante de fertilización",
+      "unit": "D-H"
+    },
+    {
+      "labor": "MAN",
+      "laborName": "Abonamiento Manual",
+      "sap": "12005",
+      "name": "Carga o descarga fertilizante",
+      "unit": "QQ"
+    },
+    {
+      "labor": "MAN",
+      "laborName": "Abonamiento Manual",
+      "sap": "12007",
+      "name": "Fertilización manual",
+      "unit": "HA"
+    },
+    {
+      "labor": "MOM",
+      "laborName": "Mantenimiento Obras Infraestructura",
+      "sap": "30038",
+      "name": "Limpieza de bodega",
+      "unit": "D-H"
+    },
+    {
+      "labor": "MOM",
+      "laborName": "Mantenimiento Obras Infraestructura",
+      "sap": "30062",
+      "name": "Oficios varios MHV",
+      "unit": "D-H"
+    },
+    {
+      "labor": "PRG",
+      "laborName": "Preparación riego por goteo",
+      "sap": "21080",
+      "name": "Preparación riego por goteo",
+      "unit": "D-H"
+    },
+    {
+      "labor": "SMR",
+      "laborName": "Surcado manual para resiembra",
+      "sap": "19035",
+      "name": "Surcado manual para resiembra SM",
+      "unit": "CAJAS"
+    },
+    {
+      "labor": "SMR",
+      "laborName": "Surcado manual para resiembra",
+      "sap": "19036",
+      "name": "Surcado manual para resiembra SP",
+      "unit": "CAJAS"
+    },
+    {
+      "labor": "VIG",
+      "laborName": "Vigilancia",
+      "sap": "30017",
+      "name": "Vigilancia",
+      "unit": "D-H"
+    },
+    {
+      "labor": "ZGC",
+      "laborName": "Zanjada de canales riego gravedad convencional",
+      "sap": "21018",
+      "name": "Preparación riego gravedad",
+      "unit": "D-H"
+    },
+    {
+      "labor": "REP",
+      "laborName": "Repique",
+      "sap": "10007",
+      "name": "Destronque manual cosecha mecanizado",
+      "unit": "D-H"
+    },
+    {
+      "labor": "DEG",
+      "laborName": "Desagüe",
+      "sap": "21040",
+      "name": "Descabezado de surco",
+      "unit": "D-H"
+    },
+    {
+      "labor": "CMM",
+      "laborName": "Control Matabi manual",
+      "sap": "30059",
+      "name": "Aplicación en rondas y canales matabi",
+      "unit": "HA"
+    },
+    {
+      "labor": "FFM",
+      "laborName": "Fertilización foliar manual",
+      "sap": "13001",
+      "name": "Fertilización foliar manual",
+      "unit": "HA"
+    }
+  ],
+  "farms": [
+    {
+      "code": "993",
+      "name": "Pansaco",
+      "lots": [
+        "01",
+        "02",
+        "37",
+        "39",
+        "40",
+        "42"
+      ]
+    }
+  ],
+  "responsibles": [
+    {
+      "code": "6737",
+      "name": "Carlos Tijerino",
+      "active": true
+    }
+  ],
+  "reports": [
+    {
+      "number": "A179937",
+      "date": "2026-11-27",
+      "lines": [
+        {
+          "worker": {
+            "code": "DEMO01",
+            "name": "Ana Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "01",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO02",
+            "name": "Bruno Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "39",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO03",
+            "name": "Carla Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "40",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO04",
+            "name": "Diego Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "02",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO05",
+            "name": "Elena Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "39",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO06",
+            "name": "Fabio Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "40",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO07",
+            "name": "Gabriela Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "42",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO08",
+            "name": "Hugo Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "40",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO09",
+            "name": "Iris Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "42",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Limpieza conductores",
+          "unit": "D-H",
+          "quantity": "1.20"
+        },
+        {
+          "worker": {
+            "code": "DEMO10",
+            "name": "Javier Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "39",
+          "labor": "ZGC",
+          "sap": "21018",
+          "activity": "Canalero/Fiscal",
+          "unit": "D-H",
+          "quantity": "1.80"
+        },
+        {
+          "worker": {
+            "code": "DEMO11",
+            "name": "Karla Ejemplo",
+            "active": true
+          },
+          "farm": "993",
+          "lot": "37",
+          "labor": "GCO",
+          "sap": "21076",
+          "activity": "Riego Gravedad",
+          "unit": "HA",
+          "quantity": "2.00"
+        }
+      ],
+      "author": "Carlos Tijerino",
+      "authorCode": "6737",
+      "demo": true
+    }
+  ],
+  "settings": {
+    "last": 179937,
+    "defaultFarm": "993",
+    "author": "Carlos Tijerino",
+    "authorCode": "6737"
+  }
+}
