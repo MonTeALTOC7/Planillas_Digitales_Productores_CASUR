@@ -21,3 +21,9 @@ La cobertura actual contiene únicamente las suertes verificadas de Pansaco. No 
 ## Documento
 
 El PDF y el Excel se generan para una página carta horizontal. No se calculan salarios ni costos. La aplicación es una demostración, no una autorización de uso institucional.
+
+## Catálogo de productores
+
+La copia estática contiene las relaciones de la zona `5-Productores` de `modules/produccion/data/cronologico.json`, generación `2026.11.22-aforo.1102`, consultada en el commit `21a90045cbdacbeeff044081f2f7fbdbff8cd1ef` de `Negocios_de_Cana_CASUR_APP`. Incluye 51 haciendas y 262 suertes. Solo se conservan código y nombre de hacienda, código de suerte y estado derivado de la clasificación y presencia en la fuente; no incluye áreas, rendimientos ni información financiera. Las suertes fuera de Molienda o Semilla, o ausentes en la fuente, se identifican como inactivas.
+
+El filtro de zona deja fuera Los Arcos (5), San Lucas (20) y El Salitre (10), clasificados en `1-Sur`; Pansaco (993), AIDOSA (908) y Jesús María (759) están en `5-Productores`. Las planillas y los catálogos locales existentes se conservan durante la actualización.
