@@ -1,12 +1,13 @@
 import Dexie, { type Table } from 'dexie';
 export type Worker = { code:string; name:string; active:boolean };
+export type Responsible = { code:string; name:string; active:boolean };
 export type Farm = { code:string; name:string; lots:string[] };
 export type Service = { labor:string; laborName:string; sap:string; name:string; unit:string };
 export type Line = { worker:Worker; farm:string; lot:string; labor:string; sap:string; activity:string; unit:string; quantity:string };
 export type Report = { id?:number; number:string; date:string; lines:Line[]; author:string; authorCode:string };
 class Database extends Dexie {
- workers!:Table<Worker,string>; farms!:Table<Farm,string>; services!:Table<Service,string>; reports!:Table<Report,number>; settings!:Table<{key:string;value:any},string>;
- constructor(){super('casur-planillas-v1');this.version(1).stores({workers:'&code,name',farms:'&code',services:'&[labor+sap+unit],labor,sap',reports:'++id,&number,date',settings:'&key'});}
+ responsibles!:Table<Responsible,string>; workers!:Table<Worker,string>; farms!:Table<Farm,string>; services!:Table<Service,string>; reports!:Table<Report,number>; settings!:Table<{key:string;value:any},string>;
+ constructor(){super('casur-planillas-v1');this.version(1).stores({workers:'&code,name',farms:'&code',services:'&[labor+sap+unit],labor,sap',reports:'++id,&number,date',settings:'&key'});this.version(2).stores({responsibles:'&code,name'});}
 }
 export const db=new Database();
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Managua',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
