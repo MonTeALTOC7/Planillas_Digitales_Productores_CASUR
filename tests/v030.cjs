@@ -355,9 +355,12 @@ async function dragY(p, handle, target, steps = 12) {
       if (o > 0) bad.push(`${vw}/${t}: +${o}px`);
     }
     await p.locator('nav[aria-label="Principal"] button', { hasText: 'Nueva planilla' }).click();
+    // La tabla de la planilla cabe sin desplazamiento interno con el panel de captura por omisión (350 px)
+    const tw = await p.locator('.sheet .table-wrap').evaluate(e => e.scrollWidth - e.clientWidth);
+    if (tw > 0) bad.push(`${vw}/tabla: +${tw}px`);
     await p.screenshot({ path: path.join(OUT, `escritorio-${vw}.png`) });
   }
-  ok('11. Escritorio 1024/1280/1366/1440/1920: sin desplazamiento horizontal', !bad.length, bad.join('; '));
+  ok('11. Escritorio 1024/1280/1366/1440/1920: sin desplazamiento horizontal (página y tabla)', !bad.length, bad.join('; '));
   await ctx.close();
 
   /* ---------- Teléfono: 360/390/430, tarjetas, toque ---------- */

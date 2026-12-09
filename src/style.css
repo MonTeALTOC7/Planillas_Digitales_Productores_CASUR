@@ -715,6 +715,21 @@ body.resizing * { cursor: col-resize !important; }
     .sheet-header { grid-template-columns: auto 150px minmax(170px, 1fr) auto; gap: 14px; }
     .sheet-header .hdr-count { display: none; }
   }
+  /* Tabla compacta cuando el panel de captura deja poco ancho (p. ej. 1024 px): sin desplazamiento interno. */
+  @container sheet (max-width: 780px) {
+    .sheet-table th, .sheet-table td { padding-left: 4px; padding-right: 4px; }
+    .sheet-table th { white-space: normal; line-height: 1.25; vertical-align: bottom; }
+    .sheet-table .c-n { width: 48px; }
+    .sheet-table .drag-handle { width: 20px; }
+    .sheet-table .c-loc { width: 62px; }
+    .sheet-table .c-svc { width: 84px; }
+    .sheet-table .c-qty { width: 86px; }
+    .sheet-table .cell-qty input:not([type='checkbox']) { width: 62px; font-size: 15px; padding: 0 6px; }
+    .sheet-table .cell-input:not([type='checkbox']) { min-width: 90px; padding: 0 6px; }
+    .sheet-table .t-worker strong { white-space: normal; font-size: 13.5px; }
+    .sheet-table .svc { gap: 3px; }
+    .row-actions .rx-wide { display: none; }
+  }
   @container sheet (max-width: 640px) {
     .sheet-header { grid-template-columns: auto minmax(0, 1fr) auto; }
     .sheet-header .hdr-resp { grid-column: 1 / -1; grid-row: 2; }

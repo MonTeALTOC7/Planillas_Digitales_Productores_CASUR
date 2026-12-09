@@ -548,10 +548,10 @@ export function Editor(p: Props) {
                       <button className="icon-btn ghost" title="Editar" aria-label={`Editar renglón ${i + 1}`} onClick={() => setEditing(i)}>
                         <Pencil size={16} />
                       </button>
-                      <button className="icon-btn ghost" title="Duplicar" aria-label={`Duplicar renglón ${i + 1}`} onClick={() => duplicate(i)} disabled={total >= MAX_LINES}>
+                      <button className="icon-btn ghost rx-wide" title="Duplicar" aria-label={`Duplicar renglón ${i + 1}`} onClick={() => duplicate(i)} disabled={total >= MAX_LINES}>
                         <Copy size={16} />
                       </button>
-                      <button className="icon-btn ghost danger-icon" title="Eliminar" aria-label={`Eliminar renglón ${i + 1}`} onClick={() => removeRows([l.uid!], `Renglón ${i + 1} eliminado.`)}>
+                      <button className="icon-btn ghost danger-icon rx-wide" title="Eliminar" aria-label={`Eliminar renglón ${i + 1}`} onClick={() => removeRows([l.uid!], `Renglón ${i + 1} eliminado.`)}>
                         <Trash2 size={16} />
                       </button>
                       <Menu
@@ -561,6 +561,9 @@ export function Editor(p: Props) {
                           { label: 'Subir', icon: <ArrowUp size={16} />, onClick: () => move(i, -1), disabled: i === 0 },
                           { label: 'Bajar', icon: <ArrowDown size={16} />, onClick: () => move(i, 1), disabled: i === total - 1 },
                           { label: 'Mover a posición…', icon: <ArrowUpDown size={16} />, onClick: () => setMoving(i), disabled: total < 2 },
+                          'sep',
+                          { label: 'Duplicar', icon: <Copy size={16} />, onClick: () => duplicate(i), disabled: total >= MAX_LINES },
+                          { label: 'Eliminar', icon: <Trash2 size={16} />, onClick: () => removeRows([l.uid!], `Renglón ${i + 1} eliminado.`), danger: true },
                         ]}
                       />
                     </div>
