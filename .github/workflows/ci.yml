@@ -18,6 +18,10 @@ env:
   PGPORT: 5432
   PGUSER: postgres
   PGPASSWORD: postgres
+# Shell explícito: activa «pipefail», para que «prueba | tee registro» conserve el código de salida de la prueba.
+defaults:
+  run:
+    shell: bash
 jobs:
   pruebas:
     runs-on: ubuntu-latest

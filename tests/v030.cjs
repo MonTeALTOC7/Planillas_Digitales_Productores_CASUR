@@ -101,6 +101,8 @@ async function dragY(p, handle, target, steps = 12) {
   await start.fill('180413');
   await p.locator('.modal').getByRole('button', { name: 'Registrar' }).click();
   await p.waitForSelector('.modal', { state: 'detached' });
+  // El panel se actualiza al cambiar IndexedDB (consulta reactiva): esperar el valor en lugar de leerlo de inmediato.
+  await p.waitForFunction(() => document.querySelector('[data-testid=remesa-proximo]')?.textContent === 'A180413', null, { timeout: 10000 }).catch(() => {});
   ok('4. Nueva remesa activa: próximo A180413 · página 1', (await p.getByTestId('remesa-proximo').innerText()) === 'A180413' && /^1 de 500/.test(await p.getByTestId('remesa-proxima-pagina').innerText()));
   await p.locator('.remesa-history summary').click();
   ok('Historial de remesas conservado (2, la anterior cerrada)', (await p.locator('.remesa-history tbody tr').count()) === 2 && (await p.locator('.remesa-history .chip-muted', { hasText: 'Cerrada' }).count()) === 1);

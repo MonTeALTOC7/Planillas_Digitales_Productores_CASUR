@@ -3,7 +3,7 @@
  * Uso (en GitHub Actions): STEPS='${{ toJSON(steps) }}' node tests/resumen.cjs resultados/logs
  * Lee el resultado («outcome») de cada paso por su id y cuenta las líneas PASS/FAIL de su registro.
  * Una suite que no se ejecutó (paso omitido o inexistente) se informa como «No ejecutada», nunca como aprobada.
- * Escribe la tabla en $GITHUB_STEP_SUMMARY (si existe) y en la salida estándar.
+ * Escribe la tabla en $GITHUB_STEP_SUMMARY (si existe) y en la salida estándar; termina con error si alguna suite falló.
  */
 const fs = require('fs');
 const path = require('path');
@@ -56,3 +56,5 @@ const md = [
 ].join('\n');
 console.log(md);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
+// Segunda barrera: si alguna suite falló (aunque su paso se haya reportado como exitoso), el trabajo falla.
+process.exit(n('❌') ? 1 : 0);
