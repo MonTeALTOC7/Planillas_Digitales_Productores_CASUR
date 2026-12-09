@@ -109,11 +109,23 @@ function App() {
   }, []);
 
   // Borrador persistente (sobrevive a recargas y actualizaciones)
+  const persistRef = useRef<{ draft: Report; baseline: string } | null>(null);
   useEffect(() => {
     if (!booted) return;
-    const t = setTimeout(() => db.settings.put({ key: 'draft', value: { draft, baseline } }), 300);
+    persistRef.current = { draft, baseline };
+    const t = setTimeout(() => ((persistRef.current = null), db.settings.put({ key: 'draft', value: { draft, baseline } })), 300);
     return () => clearTimeout(t);
   }, [draft, baseline, booted]);
+  // Al cerrar u ocultar la página se guarda de inmediato el borrador pendiente (sin esperar la pausa).
+  useEffect(() => {
+    const flush = () => persistRef.current && void db.settings.put({ key: 'draft', value: persistRef.current });
+    const onVis = () => document.visibilityState === 'hidden' && flush();
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => (window.removeEventListener('pagehide', flush), document.removeEventListener('visibilitychange', onVis));
+  }, []);
+  /** Tras guardar, el borrador queda registrado de inmediato con su número (evita restaurar una copia anterior). */
+  const persistNow = (r: Report) => ((persistRef.current = null), db.settings.put({ key: 'draft', value: { draft: r, baseline: snapshot(r) } }));
   useEffect(() => {
     nextInfo().then(setNext);
   }, [data.reports.length, data.settings.last, data.settings.seriesPrefix, data.settings.remesas, data.settings.remesaActiva, data.deleted.length]);
@@ -214,10 +226,12 @@ function App() {
           toast(`Planilla guardada en este dispositivo SIN número oficial (${cloud.status === 'signed-in' ? 'sin conexión' : 'sin sesión'}). Recibirá su consecutivo del servidor al reconectar. Queda en Planillas guardadas → Pendientes.`, { kind: 'warn', ttl: 9000 });
           setDraftState({ ...report, number: '' });
           setBaseline(snapshot(report));
+          await db.settings.put({ key: 'draft', value: { draft: { ...report, number: '' }, baseline: snapshot(report) } });
           return null;
         }
         setDraftState(report);
         setBaseline(snapshot(report));
+        await persistNow(report);
         db.settings.put({ key: 'lastResponsible', value: report.authorCode });
         toast(`Planilla ${report.number} guardada${report.page ? ` · página ${report.page}` : ''}. Consecutivo asignado por el servidor.`);
         return report;
@@ -225,6 +239,7 @@ function App() {
       const saved = await saveReport(report);
       setDraftState(saved);
       setBaseline(snapshot(saved));
+      await persistNow(saved);
       db.settings.put({ key: 'lastResponsible', value: saved.authorCode });
       if (!silent || isNew) toast(isNew ? `Planilla ${saved.number} guardada${saved.page ? ` · página ${saved.page}` : ''}. Consecutivo asignado.` : `Planilla ${saved.number} actualizada. El consecutivo no cambió.`);
       return saved;

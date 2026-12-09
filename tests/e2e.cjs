@@ -55,7 +55,7 @@ async function options(p, label, text) {
   ok('4-5. Responsable Carlos Tijerino 6137 seleccionado', resp === 'Carlos Tijerino — 6137', resp);
   const farm = await p.locator('.combo', { has: p.locator('.field-label', { hasText: /^Hacienda$/ }) }).locator('input').inputValue();
   ok('6. Pansaco predeterminada', farm === '993 — Pansaco', farm);
-  ok('12. Consecutivo inicial A179938', (await p.locator('.doc-number').first().innerText()) === 'A179938');
+  ok('12. Consecutivo inicial A180112', (await p.locator('.doc-number').first().innerText()) === 'A180112');
 
   // 10. Buscador de trabajadores
   const search = p.locator('input[aria-label="Buscar trabajadores"]');
@@ -139,9 +139,11 @@ async function options(p, label, text) {
   const nameAt = async i => (await p.locator('.sheet-table tbody tr').nth(i).locator('.t-worker strong').innerText());
   ok('17. Duplicar renglón inserta copia debajo', (await p.locator('.sheet-table tbody tr').count()) === 15 && (await nameAt(2)) === (await nameAt(1)));
   const before0 = await nameAt(0), before1 = await nameAt(1);
-  await p.getByRole('button', { name: 'Bajar renglón 1', exact: true }).click();
+  await p.getByRole('button', { name: 'Más acciones del renglón 1', exact: true }).click();
+  await p.getByRole('menuitem', { name: 'Bajar' }).click();
   ok('9. Mover renglón hacia abajo', (await nameAt(0)) === before1 && (await nameAt(1)) === before0);
-  await p.getByRole('button', { name: 'Subir renglón 2', exact: true }).click();
+  await p.getByRole('button', { name: 'Más acciones del renglón 2', exact: true }).click();
+  await p.getByRole('menuitem', { name: 'Subir' }).click();
   // 16. Eliminación colectiva
   await p.locator('input[aria-label="Seleccionar renglón 3"]').check();
   await p.locator('input[aria-label="Seleccionar renglón 4"]').check();
@@ -156,7 +158,8 @@ async function options(p, label, text) {
   const save = p.getByRole('button', { name: /^Guardar$/ });
   await Promise.all([save.click(), save.click({ force: true }).catch(() => {}), save.click({ force: true }).catch(() => {})]);
   await p.waitForSelector('.chip-ok:has-text("Guardada")');
-  ok('12. Guardar asigna A179938', (await p.locator('.doc-number').first().innerText()) === 'A179938');
+  ok('12. Guardar asigna A180112', (await p.locator('.doc-number').first().innerText()) === 'A180112');
+  ok('V3-1. A180112 corresponde a la página 200 de 500 (control interno)', /Página 200 de 500/.test(await p.locator('.hdr-page').first().innerText()));
   const count = await p.evaluate(async () => new Promise(r => { const q = indexedDB.open('casur-planillas-v1'); q.onsuccess = () => { const t = q.result.transaction('reports').objectStore('reports').count(); t.onsuccess = () => r(t.result); }; }));
   ok('12. Doble clic no crea planillas duplicadas', count === 1, `${count} planillas`);
   // Editar no cambia consecutivo
@@ -164,17 +167,17 @@ async function options(p, label, text) {
   await p.locator('input[aria-label="Actividad 14"]').fill('Canalero/Fiscal');
   await save.click();
   await p.waitForSelector('.chip-ok:has-text("Guardada")');
-  ok('19. Editar y guardar conserva A179938', (await p.locator('.doc-number').first().innerText()) === 'A179938');
+  ok('19. Editar y guardar conserva A180112', (await p.locator('.doc-number').first().innerText()) === 'A180112');
 
   // 26. PDF
   let [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: /Descargar PDF/ }).click()]);
-  const pdfPath = path.join(OUT, 'Informe_A179938_ejemplo.pdf');
+  const pdfPath = path.join(OUT, 'Informe_A180112_ejemplo.pdf');
   await dl.saveAs(pdfPath);
   ok('26. PDF descargado', fs.statSync(pdfPath).size > 10000, dl.suggestedFilename());
-  ok('Exportar no cambia el consecutivo', (await p.locator('.doc-number').first().innerText()) === 'A179938');
+  ok('Exportar no cambia el consecutivo', (await p.locator('.doc-number').first().innerText()) === 'A180112');
   // 27. Excel
   [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: /^Excel$/ }).click()]);
-  const xlsPath = path.join(OUT, 'Informe_A179938_ejemplo.xlsx');
+  const xlsPath = path.join(OUT, 'Informe_A180112_ejemplo.xlsx');
   await dl.saveAs(xlsPath);
   ok('27. Excel descargado', fs.statSync(xlsPath).size > 10000, dl.suggestedFilename());
 
@@ -200,21 +203,22 @@ async function options(p, label, text) {
   await p.getByRole('button', { name: /Planillas guardadas/ }).click();
   await p.waitForSelector('.data-table');
   await p.screenshot({ path: path.join(OUT, 'escritorio-historial.png') });
-  await p.getByRole('button', { name: 'Acciones de A179938' }).click();
+  await p.getByRole('button', { name: 'Acciones de A180112' }).click();
   await p.getByRole('menuitem', { name: 'Duplicar' }).click();
   ok('18. Duplicar planilla: 14 renglones sin número', (await p.locator('.sheet-table tbody tr').count()) === 14 && (await p.locator('.chip:has-text("Se asigna al guardar")').count()) === 1);
   await p.getByRole('button', { name: /^Guardar$/ }).click();
   await p.waitForSelector('.chip-ok:has-text("Guardada")');
-  ok('18. Duplicado recibe A179939', (await p.locator('.doc-number').first().innerText()) === 'A179939');
+  ok('18. Duplicado recibe A180113', (await p.locator('.doc-number').first().innerText()) === 'A180113');
+  ok('V3-2. A180113 corresponde a la página 201', /Página 201 de 500/.test(await p.locator('.hdr-page').first().innerText()));
   await p.getByRole('button', { name: /Planillas guardadas/ }).click();
-  await p.getByRole('button', { name: 'Acciones de A179939' }).click();
+  await p.getByRole('button', { name: 'Acciones de A180113' }).click();
   await p.getByRole('menuitem', { name: 'Anular' }).click();
   await p.locator('.modal input').fill('Prueba de anulación');
   await p.getByRole('button', { name: 'Anular planilla' }).click();
   await p.waitForSelector('tr.void');
   ok('20. Anulación conserva la planilla', (await p.locator('tr.void').count()) === 1);
   // Eliminar con PIN incorrecto
-  await p.getByRole('button', { name: 'Acciones de A179939' }).click();
+  await p.getByRole('button', { name: 'Acciones de A180113' }).click();
   await p.getByRole('menuitem', { name: 'Eliminar' }).click();
   await p.waitForSelector('.modal-danger');
   await p.screenshot({ path: path.join(OUT, 'escritorio-dialogo-eliminar.png') });
@@ -230,10 +234,11 @@ async function options(p, label, text) {
   // 24. No reutilización
   await p.getByRole('button', { name: /Nueva planilla/ }).first().click();
   await p.waitForTimeout(300);
-  ok('24. Siguiente consecutivo A179940 (no reutiliza A179939)', (await p.locator('.doc-number').first().innerText()) === 'A179940');
+  ok('24. Siguiente consecutivo A180114 (no reutiliza A180113)', (await p.locator('.doc-number').first().innerText()) === 'A180114');
+  ok('V3-5. Anulada (A180113) y eliminada conservan número y página: próxima página 202', /Página 202 de 500/.test(await p.locator('.hdr-page').first().innerText()));
   await p.getByRole('button', { name: /Planillas guardadas/ }).click();
   // Filtros
-  await p.locator('input[aria-label="Buscar planillas"]').fill('179938');
+  await p.locator('input[aria-label="Buscar planillas"]').fill('180112');
   ok('10. Búsqueda en historial', (await p.locator('.data-table tbody tr').count()) === 1);
   await p.locator('input[aria-label="Buscar planillas"]').fill('');
 
@@ -260,12 +265,12 @@ async function options(p, label, text) {
   await p.waitForSelector('.worker', { timeout: 15000 });
   ok('30. Abre sin conexión (service worker)', true);
   await p.getByRole('button', { name: /Planillas guardadas/ }).click();
-  [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Descargar PDF A179938' }).click()]);
+  [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Descargar PDF A180112' }).click()]);
   ok('30. PDF sin conexión', dl.suggestedFilename().endsWith('.pdf'));
-  await p.getByRole('button', { name: 'Acciones de A179938' }).click();
+  await p.getByRole('button', { name: 'Acciones de A180112' }).click();
   [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('menuitem', { name: 'Exportar Excel' }).click()]);
   ok('30. Excel sin conexión', dl.suggestedFilename().endsWith('.xlsx'));
-  await p.getByRole('button', { name: 'Vista previa A179938' }).click();
+  await p.getByRole('button', { name: 'Vista previa A180112' }).click();
   await p.waitForSelector('.viewer canvas');
   await p.waitForFunction(() => !document.querySelector('.paper-loading'), null, { timeout: 15000 });
   ok('30. Vista previa sin conexión', true);
