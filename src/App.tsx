@@ -54,20 +54,24 @@ function App() {
   const setDraft = useCallback((r: Report | ((r: Report) => Report)) => setDraftState(r as any), []);
   const dirty = !!draft.id ? snapshot(draft) !== baseline : draft.lines.length > 0;
 
+  /* ---------- Enlace de instancia (#instancia=…) ---------- */
+  const takeInstance = useCallback(async () => {
+    const code = takeInstanceFromLocation();
+    if (!code) return;
+    try {
+      const r = await applyInstance(await decodeInstance(code));
+      toast(r.unchanged ? `Catálogo institucional vigente (${r.total} trabajadores).` : `Catálogo institucional activado: ${r.total} trabajadores${r.corrected.length ? ` · ${r.corrected.length} nombres corregidos` : ''}${r.merged ? ` · ${r.merged} duplicados fusionados` : ''}.`, { ttl: 6500 });
+    } catch (e) {
+      toast((e as Error).message, { kind: 'error' });
+    }
+  }, [toast]);
+
   /* ---------- Arranque ---------- */
   useEffect(() => {
     (async () => {
       try {
         await initialize();
-        const code = takeInstanceFromLocation();
-        if (code) {
-          try {
-            const r = await applyInstance(await decodeInstance(code));
-            toast(r.unchanged ? `Catálogo institucional vigente (${r.total} trabajadores).` : `Catálogo institucional activado: ${r.total} trabajadores${r.corrected.length ? ` · ${r.corrected.length} nombres corregidos` : ''}${r.merged ? ` · ${r.merged} duplicados fusionados` : ''}.`, { ttl: 6500 });
-          } catch (e) {
-            toast((e as Error).message, { kind: 'error' });
-          }
-        }
+        await takeInstance();
         navigator.storage?.persist?.().catch(() => undefined);
         const saved = (await db.settings.get('draft'))?.value;
         if (saved?.draft) {
@@ -87,7 +91,11 @@ function App() {
     window.addEventListener('beforeinstallprompt', bip);
     const onUpd = (e: Event) => setUpdate(() => (e as CustomEvent).detail);
     window.addEventListener('pwa-update', onUpd);
+    // El enlace también se aplica si se pega con la aplicación ya abierta (solo cambia el fragmento).
+    const onHash = () => void takeInstance();
+    window.addEventListener('hashchange', onHash);
     return () => {
+      window.removeEventListener('hashchange', onHash);
       window.removeEventListener('online', on);
       window.removeEventListener('offline', off);
       window.removeEventListener('beforeinstallprompt', bip);
