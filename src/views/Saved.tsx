@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Ban, Copy, Ellipsis, Eye, FileDown, FileSpreadsheet, FolderOpen, History, Pencil, Printer, Search, Share2, Trash2, X, KeyRound, TriangleAlert, Files } from 'lucide-react';
-import { dateLabel, norm, reportFarms, type Report } from '../data/db';
+import { Ban, Copy, Ellipsis, Eye, FileDown, FileImage, FileSpreadsheet, FolderOpen, History, Pencil, Printer, Search, Share2, Trash2, X, KeyRound, TriangleAlert, Files, CloudUpload, Hourglass } from 'lucide-react';
+import { db, dateLabel, norm, reportFarms, type PendingReport, type Report } from '../data/db';
+import { assignPending, isCentral, useCloud } from '../data/cloud';
 import type { Data } from '../data/store';
 import { Combo } from '../components/Combo';
-import { Field, Menu, Modal, useMedia, useToast } from '../components/ui';
+import { Field, Menu, Modal, useConfirm, useMedia, useToast } from '../components/ui';
 import { verifyPin } from '../data/pin';
 import { deleteReports, voidReport } from '../data/reports';
+import { remesaOf, type Remesa } from '../data/numbering';
 
 type Status = 'todas' | 'vigente' | 'anulada' | 'prueba';
-export type SavedAction = 'open' | 'edit' | 'duplicate' | 'preview' | 'pdf' | 'xlsx' | 'print' | 'share';
+export type SavedAction = 'open' | 'edit' | 'duplicate' | 'preview' | 'pdf' | 'png' | 'xlsx' | 'print' | 'share';
 
 const statusOf = (r: Report): Exclude<Status, 'todas'> => (r.status === 'anulada' ? 'anulada' : r.demo ? 'prueba' : 'vigente');
 const STATUS_LABEL = { vigente: 'Vigente', anulada: 'Anulada', prueba: 'Prueba' };
 
-export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedAction, r: Report) => void }) {
+export function Saved({ data, onAction, onOpenPending }: { data: Data; onAction: (a: SavedAction, r: Report) => void; onOpenPending?: (p: PendingReport) => void }) {
   const toast = useToast();
   const mobile = useMedia('(max-width: 900px)');
   const [q, setQ] = useState('');
@@ -26,6 +28,9 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
   const [deleting, setDeleting] = useState<Report[] | null>(null);
   const [voiding, setVoiding] = useState<Report | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
+  // Página física (control interno): la guardada en el registro o la derivada de la remesa.
+  const remesas = (data.settings.remesas as Remesa[]) || [];
+  const pageOf = (r: { number: string; page?: number }) => r.page ?? remesaOf(remesas, r.number)?.page ?? null;
 
   const farmName = (c: string) => data.farms.find(f => f.code === c)?.name || c;
   const farmText = (r: Report) => {
@@ -70,6 +75,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
     'sep' as const,
     { label: 'Vista previa', icon: <Eye size={16} />, onClick: () => onAction('preview', r) },
     { label: 'Descargar PDF', icon: <FileDown size={16} />, onClick: () => onAction('pdf', r) },
+    { label: 'Descargar PNG', icon: <FileImage size={16} />, onClick: () => onAction('png', r) },
     { label: 'Exportar Excel', icon: <FileSpreadsheet size={16} />, onClick: () => onAction('xlsx', r) },
     { label: 'Imprimir', icon: <Printer size={16} />, onClick: () => onAction('print', r) },
     { label: 'Compartir', icon: <Share2 size={16} />, onClick: () => onAction('share', r) },
@@ -94,6 +100,8 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
           </p>
         </div>
       </div>
+
+      {data.pending.length > 0 && <PendingList items={data.pending} onOpen={onOpenPending} />}
 
       <section className="card filters">
         <div className="search-box grow">
@@ -176,6 +184,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                   </span>
                   <span className="sc-meta">
                     {dateLabel(r.date)} · {r.author}
+                    {pageOf(r) !== null && <span className="page-tag"> · pág. {pageOf(r)}</span>}
                   </span>
                   <span className="sc-meta">
                     {farmText(r)} · {workersOf(r)} trab. · {r.lines.length} reg.
@@ -194,6 +203,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                     <input type="checkbox" aria-label="Seleccionar todas" checked={sel.length > 0 && sel.length === list.length} onChange={e => setSel(e.target.checked ? list.map(r => r.id!) : [])} />
                   </th>
                   <th>Consecutivo</th>
+                  <th className="num" title="Página física de la remesa (control interno)">Pág.</th>
                   <th>Fecha</th>
                   <th>Responsable</th>
                   <th>Hacienda</th>
@@ -212,6 +222,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                     <td>
                       <b className="doc-number sm">{r.number}</b>
                     </td>
+                    <td className="num page-tag">{pageOf(r) ?? '—'}</td>
                     <td>{dateLabel(r.date)}</td>
                     <td>
                       {r.author} <span className="muted">· {r.authorCode}</span>
@@ -251,7 +262,10 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                 .map(d => (
                   <div key={d.number}>
                     <b>{d.number}</b>
-                    <span>{dateLabel(d.date)}</span>
+                    <span>
+                      {dateLabel(d.date)}
+                      {pageOf(d) !== null && <span className="page-tag"> · pág. {pageOf(d)}</span>}
+                    </span>
                     <span>
                       {d.author} · {d.lines} reg.
                     </span>
@@ -390,3 +404,66 @@ function VoidDialog({ report, onClose, onDone }: { report: Report; onClose: () =
   );
 }
 
+
+/** Planillas guardadas sin conexión en modo central: aún sin número oficial. No se exportan hasta recibirlo. */
+function PendingList({ items, onOpen }: { items: PendingReport[]; onOpen?: (p: PendingReport) => void }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const cloud = useCloud();
+  const [busy, setBusy] = useState(false);
+  async function assign() {
+    if (!isCentral()) return toast(cloud.status === 'signed-in' ? 'Su usuario no está autorizado para asignar números.' : 'Inicie sesión en Catálogos → Configuración → Catálogo central para asignar los números.', { kind: 'warn' });
+    if (!navigator.onLine) return toast('Sin conexión. Los números se asignarán automáticamente al reconectar.', { kind: 'warn' });
+    setBusy(true);
+    try {
+      const r = await assignPending();
+      if (r.failed) toast(`${r.assigned.length ? `Asignados: ${r.assigned.join(', ')}. ` : ''}No se pudo continuar: ${r.failed}`, { kind: 'error', ttl: 8000 });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="card pending-card" data-testid="pendientes">
+      <div className="pending-head">
+        <Hourglass size={18} />
+        <div>
+          <h2>Pendientes de número ({items.length})</h2>
+          <p>Guardadas sin conexión con el servidor. Reciben su consecutivo oficial, en orden de guardado, al reconectar. No se pueden exportar ni imprimir mientras tanto.</p>
+        </div>
+        <button className="primary" disabled={busy} onClick={assign}>
+          <CloudUpload size={16} /> {busy ? 'Asignando…' : 'Asignar números'}
+        </button>
+      </div>
+      <ul className="pending-list">
+        {items.map(p => (
+          <li key={p.uuid}>
+            <span className="chip chip-warn">Pendiente</span>
+            <span>
+              <b>{dateLabel(p.date)}</b> · {p.author} · {p.lines.length} renglones
+              <small> · guardada {new Date(p.savedAt).toLocaleString('es-NI', { dateStyle: 'short', timeStyle: 'short' })}</small>
+              {p.lastError && <small className="pending-err"> · {p.lastError}</small>}
+            </span>
+            <span className="pending-actions">
+              {onOpen && (
+                <button onClick={() => onOpen(p)}>
+                  <Pencil size={15} /> Abrir
+                </button>
+              )}
+              <button
+                className="danger-ghost"
+                onClick={async () => {
+                  if (await confirm({ title: 'Descartar planilla pendiente', body: <p>La planilla del {dateLabel(p.date)} aún no tiene número oficial, por lo que no se consume ningún consecutivo. Se eliminará de este dispositivo.</p>, confirm: 'Descartar', tone: 'danger' })) {
+                    await db.pending.delete(p.uuid);
+                    toast('Planilla pendiente descartada.', { kind: 'info' });
+                  }
+                }}
+              >
+                <Trash2 size={15} /> Descartar
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

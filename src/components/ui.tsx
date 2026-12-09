@@ -147,8 +147,8 @@ export function Menu({ trigger, items, label = 'Más acciones' }: { trigger: Rea
   const btn = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight?: number }>({ top: -9999, left: 0 });
-  useLayoutEffect(() => {
-    if (!open || !btn.current) return;
+  const place = () => {
+    if (!btn.current) return;
     const r = btn.current.getBoundingClientRect();
     const vh = window.innerHeight;
     const h = menuRef.current?.scrollHeight ?? items.length * 40 + 16;
@@ -160,13 +160,19 @@ export function Menu({ trigger, items, label = 'Más acciones' }: { trigger: Rea
       const maxHeight = vh - 16;
       setPos({ top: Math.max(8, Math.min(r.bottom + 4, vh - 8 - Math.min(h, maxHeight))), left, maxHeight });
     }
+  };
+  useLayoutEffect(() => {
+    if (open) place();
   }, [open]);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
+    // Al desplazar la página el menú sigue a su botón; solo se cierra si el botón sale de la pantalla.
     const onScroll = (e: Event) => {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
-      setOpen(false);
+      const r = btn.current?.getBoundingClientRect();
+      if (!r || r.bottom < 0 || r.top > window.innerHeight) return setOpen(false);
+      place();
     };
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
@@ -249,3 +255,25 @@ export function useMedia(query: string) {
   }, [query]);
   return m;
 }
+
+/**
+ * Selecciona todo el contenido al recibir el foco para reemplazar el valor escribiendo directamente.
+ * Funciona con ratón (evita que el clic deshaga la selección) y con pantallas táctiles.
+ */
+export const selectOnFocus = {
+  onFocus: (e: React.FocusEvent<HTMLInputElement>) => {
+    const t = e.currentTarget;
+    t.dataset.fresh = '1';
+    t.select();
+    setTimeout(() => document.activeElement === t && t.select(), 0);
+  },
+  onMouseUp: (e: React.MouseEvent<HTMLInputElement>) => {
+    if (e.currentTarget.dataset.fresh) {
+      e.preventDefault();
+      delete e.currentTarget.dataset.fresh;
+    }
+  },
+  onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+    delete e.currentTarget.dataset.fresh;
+  },
+};

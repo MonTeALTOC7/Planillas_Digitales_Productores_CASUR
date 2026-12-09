@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Building2, Download, Layers, Pencil, Plus, Search, Settings, Upload, UserRound, Users, Wrench, X, Check, TriangleAlert } from 'lucide-react';
+import { getCloudState, syncAll } from '../data/cloud';
 import { db, norm, shortCodeOf, type Farm, type Responsible, type Service, type Worker } from '../data/db';
 import { isLotInactive, sortedLots, type Data } from '../data/store';
 import { Combo } from '../components/Combo';
@@ -57,7 +58,10 @@ export function Catalogs({ data, initialTab }: { data: Data; initialTab?: Tab })
     }
   }
   const toggle = async (kind: CatalogKind, item: any, v: boolean) => {
-    if (kind === 'workers') await db.workers.update(item.code, { active: v });
+    if (kind === 'workers') {
+      await db.workers.update(item.code, { active: v, ...(getCloudState().role === 'admin' ? { cloudDirty: true } : {}) });
+      if (getCloudState().role === 'admin') void syncAll();
+    }
     if (kind === 'responsibles') {
       if (!v && data.settings.defaultResponsible === item.code) return toast('No se puede desactivar el responsable predeterminado. Cambie primero el predeterminado en Configuración.', { kind: 'error' });
       await db.responsibles.update(item.code, { active: v });
@@ -452,7 +456,8 @@ function EditDialog({ data, kind, item, onClose }: { data: Data; kind: CatalogKi
         if (clash) throw Error(`El código ${clash.code} (${clash.shortCode}) ya pertenece a ${clash.name}.`);
         await db.transaction('rw', db.workers, async () => {
           if (item && item.code !== v.code) await db.workers.delete(item.code);
-          await db.workers.put({ code: v.code, shortCode: sc, fullName: v.fullName.toUpperCase(), name: v.name.toUpperCase(), active: item?.active ?? true, source: item?.source === 'institutional' ? 'institutional' : item?.source || 'user', updatedAt: Date.now() } as Worker);
+          await db.workers.put({ code: v.code, shortCode: sc, fullName: v.fullName.toUpperCase(), name: v.name.toUpperCase(), active: item?.active ?? true, source: item?.source === 'institutional' ? 'institutional' : item?.source || 'user', updatedAt: Date.now(), ...(getCloudState().role === 'admin' ? { cloudDirty: true } : {}) } as Worker);
+          if (getCloudState().role === 'admin') void syncAll();
         });
       } else if (kind === 'responsibles') {
         if (!/^\d+$/.test(v.code)) throw Error('El código del responsable debe ser numérico.');

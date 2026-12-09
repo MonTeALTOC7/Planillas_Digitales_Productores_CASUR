@@ -1,5 +1,5 @@
-/* Prueba de migración desde la versión 0.1.0 (mismo origen).
- * Uso: node tests/migracion.cjs <dist-v0.1.0> <dist-v0.2.0> <archivo-enlace>
+/* Prueba de migración desde la versión 0.1.0 a la versión actual (mismo origen).
+ * Uso: node tests/migracion.cjs <dist-v0.1.0> <dist-actual> <archivo-enlace>
  * Levanta cada compilación en el mismo puerto (mismo origen, misma IndexedDB),
  * crea datos con la versión anterior y comprueba la actualización. */
 const { chromium } = require('playwright');
@@ -80,7 +80,7 @@ const dump = p => p.evaluate(() => new Promise((res, rej) => {
   await p.goto('about:blank');
   await new Promise(r => { s.close(r); s.closeAllConnections(); });
 
-  // ---------- Versión 0.2.0 ----------
+  // ---------- Versión actual ----------
   s = await serve(NEW);
   await p.goto(URL0 + HASH);
   await p.waitForSelector('.worker');
@@ -104,7 +104,10 @@ const dump = p => p.evaluate(() => new Promise((res, rej) => {
   const resp = await p.locator('.hdr-resp input').inputValue();
   ok('Responsable seleccionado 6137', resp === 'Carlos Tijerino — 6137', resp);
   const nxt = await p.locator('.doc-number').first().innerText();
-  ok('Siguiente consecutivo continúa (A179942)', nxt === 'A179942', nxt);
+  ok('Siguiente consecutivo: A180112 (máximo usado A179941 < inicio de remesa)', nxt === 'A180112', nxt);
+  ok('Próxima página 200 de 500', /Página 200 de 500/.test(await p.locator('.hdr-page').first().innerText()));
+  ok('No se asignan páginas a planillas históricas fuera de la remesa', after.reports.every(r => r.page === undefined && r.remesaId === undefined));
+  ok('Remesa inicial A180112 registrada', (after.settings.find(x => x.key === 'remesas')?.value || []).some(r => r.id === 'A180112' && r.startPage === 200 && r.totalPages === 500));
   ok('Catálogo: 51 haciendas', after.farms.length === 51, String(after.farms.length));
   ok('Catálogo: 29 servicios', after.services.length === 29, String(after.services.length));
   // Repetir la carga no debe duplicar nada (idempotencia)

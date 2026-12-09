@@ -1,29 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, DatabaseBackup, Download, Hash, KeyRound, Link2, RotateCcw, ShieldCheck, TriangleAlert, Upload, Info, HardDrive, Users } from 'lucide-react';
+import { Plus, Check, Copy, DatabaseBackup, Download, Hash, KeyRound, Link2, RotateCcw, ShieldCheck, TriangleAlert, Upload, Info, HardDrive, Users } from 'lucide-react';
 import { db } from '../data/db';
 import type { Data } from '../data/store';
 import { Combo } from '../components/Combo';
 import { Field, Modal, useConfirm, useToast } from '../components/ui';
-import { configureSeries, peekNext, BASE_LAST } from '../data/numbering';
+import { getRemesas, nextInfo, registerRemesa, remesaEnd, type NextInfo, type Remesa } from '../data/numbering';
 import { changePin, verifyPin } from '../data/pin';
 import { APP_VERSION, createBackup, mergeBackup, parseBackup, replaceWithBackup, resetAll, reviewBackup, type Backup, type Review } from '../data/backup';
 import { applyInstance, buildInstanceLink, decodeInstance } from '../data/institutional';
 import { downloadBlob } from '../data/outputs';
 import { PRODUCER_CATALOG, initialize } from '../data/seed';
 import { PinInput } from './Saved';
+import { CloudCard } from './CloudCard';
+import { cloudConfig, getCloudState, registerRemoteRemesa } from '../data/cloud';
 
 export function SettingsPanel({ data }: { data: Data }) {
   const toast = useToast();
-  const [next, setNext] = useState('');
-  const [series, setSeries] = useState('A');
-  const [num, setNum] = useState('');
+  const [info, setInfo] = useState<NextInfo | null>(null);
+  const [remesas, setRemesas] = useState<Remesa[]>([]);
+  const [newRemesa, setNewRemesa] = useState(false);
   useEffect(() => {
-    peekNext().then(n => {
-      setNext(n);
-      const m = n.match(/^([A-Z]+)(\d+)$/);
-      if (m) (setSeries(m[1]), setNum(m[2]));
-    });
-  }, [data.reports.length, data.settings.last, data.settings.seriesPrefix]);
+    nextInfo().then(setInfo);
+    getRemesas().then(setRemesas);
+  }, [data.reports.length, data.deleted.length, data.settings.last, data.settings.seriesPrefix, data.settings.remesas, data.settings.remesaActiva]);
 
   const [pinCur, setPinCur] = useState('');
   const [pinNew, setPinNew] = useState('');
@@ -70,35 +69,70 @@ export function SettingsPanel({ data }: { data: Data }) {
         />
       </section>
 
-      <section className="card set-card">
+      <section className="card set-card remesa-card">
         <h3>
-          <Hash size={18} /> Consecutivo
+          <Hash size={18} /> Control de remesa y consecutivos
         </h3>
         <p className="muted">
-          Próxima planilla: <b className="doc-number sm">{next}</b>. Informe histórico inicial: A{BASE_LAST}. La numeración es local a este dispositivo y nunca reutiliza números anulados o eliminados.
+          Remesa física de <b>500 planillas</b> entregadas por <b>Agrícola</b>. La página física es solo de control interno: no aparece en PDF, Excel ni PNG. Las planillas anuladas y eliminadas conservan su número y su página; ningún número se reutiliza.
         </p>
-        <div className="grid-2 narrow">
-          <Field label="Serie">
-            <input value={series} onChange={e => setSeries(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} maxLength={3} className="mono" />
-          </Field>
-          <Field label="Próximo número">
-            <input value={num} onChange={e => setNum(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="mono" />
-          </Field>
+        <p className="mode-line" data-testid="modo-numeracion">
+          {data.settings.numberingMode === 'central' ? (
+            <>
+              <span className="chip chip-warn">Numeración central</span> El servidor asigna el consecutivo. Este dispositivo nunca numera localmente; sin conexión las planillas quedan pendientes de número.
+            </>
+          ) : (
+            <>
+              <span className="chip chip-ok">Numeración local</span> Este dispositivo asigna el consecutivo al guardar. Use un solo dispositivo por remesa para evitar números repetidos.
+            </>
+          )}
+        </p>
+        {info && <RemesaStats info={info} />}
+        {info?.exhausted && (
+          <div className="warn-box danger">
+            <TriangleAlert size={16} />
+            <span>Remesa agotada. No se pueden guardar planillas nuevas hasta registrar una nueva remesa.</span>
+          </div>
+        )}
+        <div className="btn-row">
+          <button onClick={() => setNewRemesa(true)}>
+            <Plus size={16} /> Registrar nueva remesa…
+          </button>
         </div>
-        <button
-          onClick={async () => {
-            try {
-              await configureSeries(series, Number(num));
-              toast(`Numeración configurada. Próxima planilla: ${series}${num}.`);
-              setNext(await peekNext());
-            } catch (e) {
-              toast((e as Error).message, { kind: 'error' });
-            }
-          }}
-        >
-          <Check size={16} /> Aplicar numeración
-        </button>
+        {remesas.length > 0 && (
+          <details className="remesa-history">
+            <summary>Historial de remesas ({remesas.length})</summary>
+            <table className="data-table compact">
+              <thead>
+                <tr>
+                  <th>Remesa</th>
+                  <th>Rango</th>
+                  <th className="num">Páginas</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...remesas].reverse().map(r => (
+                  <tr key={r.id}>
+                    <td className="mono strong">{r.id}</td>
+                    <td className="mono">
+                      {r.prefix}
+                      {r.startNumber}–{r.prefix}
+                      {remesaEnd(r)}
+                    </td>
+                    <td className="num">
+                      {r.startPage}–{r.totalPages}
+                    </td>
+                    <td>{r.id === info?.remesa.id ? <span className="chip chip-ok">Activa</span> : <span className="chip chip-muted">Cerrada{r.closedAt ? ` ${new Date(r.closedAt).toLocaleDateString('es-NI')}` : ''}</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        )}
       </section>
+
+      <CloudCard data={data} />
 
       <section className="card set-card">
         <h3>
@@ -106,7 +140,7 @@ export function SettingsPanel({ data }: { data: Data }) {
         </h3>
         {institutional.length ? (
           <p>
-            <span className="chip chip-ok">Activo</span> {institutional.filter(w => w.active).length} trabajadores · versión <b>{data.settings.institutionalVersion}</b>. Guardado de forma permanente en este dispositivo.
+            <span className="chip chip-ok">Activo</span> {institutional.filter(w => w.active).length} trabajadores · {data.settings.cloudCatalog ? <>origen: <b>catálogo central</b></> : <>versión <b>{data.settings.institutionalVersion}</b></>}. Guardado de forma permanente en este dispositivo.
           </p>
         ) : (
           <p>
@@ -257,11 +291,13 @@ export function SettingsPanel({ data }: { data: Data }) {
         <h3>
           <TriangleAlert size={18} /> Restablecer todos los datos
         </h3>
-        <p className="muted">Borra catálogos y planillas de este dispositivo y vuelve a cargar los catálogos base. Los consecutivos utilizados se conservan para no reutilizarlos. Descargue antes un respaldo.</p>
+        <p className="muted">Borra las planillas guardadas y los catálogos editables de este dispositivo y vuelve a cargar los catálogos base. Se conservan: los consecutivos utilizados (no se reutilizan), las remesas, el catálogo institucional de trabajadores, el borrador en edición, las planillas pendientes de número y el PIN. Descargue antes un respaldo.</p>
         <button className="danger-ghost" onClick={() => setDanger('reset')}>
           <RotateCcw size={16} /> Restablecer datos…
         </button>
       </section>
+
+      {newRemesa && info && <NewRemesaDialog info={info} onClose={() => setNewRemesa(false)} />}
 
       {restore && (
         <Modal
@@ -334,7 +370,7 @@ export function SettingsPanel({ data }: { data: Data }) {
           title={danger === 'reset' ? 'Restablecer todos los datos' : 'Reemplazar datos con el respaldo'}
           body={
             danger === 'reset'
-              ? 'Se borrarán catálogos y planillas de este dispositivo. Los consecutivos usados quedan registrados y no se reutilizarán. Esta acción no se puede deshacer.'
+              ? 'Se borrarán las planillas guardadas y los catálogos editables de este dispositivo. Los consecutivos usados quedan registrados y no se reutilizarán; se conservan los trabajadores institucionales, el borrador y las pendientes. Esta acción no se puede deshacer.'
               : 'Los datos actuales de este dispositivo serán sustituidos por los del respaldo. El consecutivo de este dispositivo no retrocederá.'
           }
           confirm={danger === 'reset' ? 'Restablecer' : 'Reemplazar'}
@@ -356,6 +392,134 @@ export function SettingsPanel({ data }: { data: Data }) {
         />
       )}
     </div>
+  );
+}
+
+export function RemesaStats({ info }: { info: NextInfo }) {
+  const r = info.remesa;
+  const pct = Math.min(100, info.usedPct);
+  return (
+    <div className="remesa-stats">
+      <dl className="kv remesa-kv">
+        <dt>Consecutivo inicial de la remesa</dt>
+        <dd className="mono">
+          {r.prefix}
+          {r.startNumber}
+        </dd>
+        <dt>Página inicial</dt>
+        <dd>{r.startPage}</dd>
+        <dt>Planillas de la remesa (talonario)</dt>
+        <dd>{r.totalPages}</dd>
+        <dt>Disponibilidad inicial en la aplicación</dt>
+        <dd data-testid="remesa-disponibilidad">
+          {remesaEnd(r) - r.startNumber + 1} planillas ({r.prefix}
+          {r.startNumber}–{r.prefix}
+          {remesaEnd(r)}, páginas {r.startPage}–{r.totalPages})
+        </dd>
+        <dt>Último consecutivo utilizado</dt>
+        <dd className="mono" data-testid="remesa-ultimo">
+          {info.lastUsed ? info.lastUsed.number : '— (ninguno en esta remesa)'}
+        </dd>
+        <dt>Página del último consecutivo</dt>
+        <dd data-testid="remesa-ultima-pagina">{info.lastUsed ? `${info.lastUsed.page} de ${r.totalPages}` : `— (páginas 1–${r.startPage - 1} usadas antes)`}</dd>
+        <dt>Próximo consecutivo</dt>
+        <dd className="mono strong" data-testid="remesa-proximo">
+          {info.number || 'Remesa agotada'}
+        </dd>
+        <dt>Próxima página</dt>
+        <dd className="strong" data-testid="remesa-proxima-pagina">
+          {info.page ? `${info.page} de ${r.totalPages}` : '—'}
+        </dd>
+        <dt>Planillas restantes</dt>
+        <dd data-testid="remesa-restantes">{info.remaining}</dd>
+        <dt>Utilización del talonario</dt>
+        <dd data-testid="remesa-uso">{pct.toLocaleString('es-NI', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %</dd>
+      </dl>
+      <div className="meter remesa-meter" role="meter" aria-label="Utilización de la remesa" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <span style={{ width: `${pct}%` }} className={pct >= 95 ? 'danger' : pct >= 85 ? 'warn' : ''} />
+      </div>
+    </div>
+  );
+}
+
+function NewRemesaDialog({ info, onClose }: { info: NextInfo; onClose: () => void }) {
+  const toast = useToast();
+  const [prefix, setPrefix] = useState(info.remesa.prefix);
+  const [start, setStart] = useState(String(Math.max(info.highest + 1, info.remesa.startNumber)));
+  const [page, setPage] = useState('1');
+  const [total, setTotal] = useState('500');
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState('');
+  const s = Number(start), pg = Number(page), t = Number(total);
+  const end = s && pg && t ? s + (t - pg) : 0;
+  return (
+    <Modal
+      size="sm"
+      title="Registrar nueva remesa"
+      subtitle="La remesa actual quedará cerrada y conservada en el historial."
+      icon={<Hash size={18} />}
+      onClose={onClose}
+      footer={
+        <>
+          <button onClick={onClose}>Cancelar</button>
+          <button
+            className="primary"
+            onClick={async () => {
+              try {
+                if ((await db.settings.get('numberingMode'))?.value === 'central') {
+                  // Modo central: la remesa se registra en el servidor (solo administradores) y se sincroniza.
+                  if (getCloudState().role !== 'admin') throw Error('La numeración es central: solo un administrador con sesión iniciada puede registrar la nueva remesa.');
+                  await registerRemoteRemesa({ prefix, startNumber: s, startPage: pg, totalPages: t, note });
+                  toast(`Remesa ${prefix}${s} registrada en el servidor. Próximo consecutivo: ${prefix}${s} (página ${pg}).`);
+                  return onClose();
+                }
+                const r = await registerRemesa({ prefix, startNumber: s, startPage: pg, totalPages: t, note });
+                toast(`Remesa ${r.id} registrada. Próximo consecutivo: ${r.prefix}${r.startNumber} (página ${r.startPage}).`);
+                onClose();
+              } catch (e) {
+                setErr((e as Error).message);
+              }
+            }}
+          >
+            <Check size={16} /> Registrar
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <Field label="Serie">
+          <input value={prefix} onChange={e => setPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} maxLength={3} className="mono" />
+        </Field>
+        <Field label="Consecutivo inicial">
+          <input value={start} onChange={e => setStart(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="mono" />
+        </Field>
+        <Field label="Página inicial">
+          <input value={page} onChange={e => setPage(e.target.value.replace(/\D/g, ''))} inputMode="numeric" />
+        </Field>
+        <Field label="Total de páginas">
+          <input value={total} onChange={e => setTotal(e.target.value.replace(/\D/g, ''))} inputMode="numeric" />
+        </Field>
+        <Field label="Observación" className="span-2">
+          <input value={note} onChange={e => setNote(e.target.value)} maxLength={120} />
+        </Field>
+      </div>
+      {end > 0 && (
+        <p className="muted">
+          Rango: <b className="mono">
+            {prefix}
+            {s}
+          </b>{' '}
+          (página {pg}) a{' '}
+          <b className="mono">
+            {prefix}
+            {end}
+          </b>{' '}
+          (página {t}) · {end - s + 1} planillas disponibles.
+        </p>
+      )}
+      <p className="muted small">El mayor consecutivo usado en este dispositivo es {info.highest ? `${info.remesa.prefix}${info.highest}` : 'ninguno'}. El consecutivo inicial debe ser mayor y no superponerse con otra remesa.</p>
+      {err && <span className="err">{err}</span>}
+    </Modal>
   );
 }
 
