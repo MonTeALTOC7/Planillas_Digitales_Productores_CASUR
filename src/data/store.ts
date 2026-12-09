@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, serviceKey, type Farm, type Service, type Worker, type Responsible, type Report, type DeletedReport } from './db';
+import { db, serviceKey, type Farm, type Service, type Worker, type Responsible, type Report, type DeletedReport, type PendingReport } from './db';
 import type { ComboOption } from '../components/Combo';
 
 export type Data = {
@@ -10,26 +10,28 @@ export type Data = {
   services: Service[];
   reports: Report[];
   deleted: DeletedReport[];
+  pending: PendingReport[];
   settings: Record<string, any>;
 };
 
-const EMPTY: Data = { ready: false, workers: [], responsibles: [], farms: [], services: [], reports: [], deleted: [], settings: {} };
+const EMPTY: Data = { ready: false, workers: [], responsibles: [], farms: [], services: [], reports: [], deleted: [], pending: [], settings: {} };
 
 export function useData(): Data {
   return (
     useLiveQuery(async () => {
-      const [workers, responsibles, farms, services, reports, deleted, settings] = await Promise.all([
+      const [workers, responsibles, farms, services, reports, deleted, pending, settings] = await Promise.all([
         db.workers.toArray(),
         db.responsibles.toArray(),
         db.farms.toArray(),
         db.services.toArray(),
         db.reports.toArray(),
         db.deleted.toArray(),
+        db.pending.orderBy('savedAt').toArray(),
         db.settings.toArray(),
       ]);
       workers.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'es'));
       farms.sort((a, b) => (a.code === '993' ? -1 : b.code === '993' ? 1 : a.code.localeCompare(b.code, undefined, { numeric: true })));
-      return { ready: true, workers, responsibles, farms, services, reports, deleted, settings: Object.fromEntries(settings.filter(s => s.key !== 'draft').map(s => [s.key, s.value])) };
+      return { ready: true, workers, responsibles, farms, services, reports, deleted, pending, settings: Object.fromEntries(settings.filter(s => s.key !== 'draft').map(s => [s.key, s.value])) };
     }, []) || EMPTY
   );
 }

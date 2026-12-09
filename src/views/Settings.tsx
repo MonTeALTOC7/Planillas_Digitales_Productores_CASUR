@@ -11,6 +11,8 @@ import { applyInstance, buildInstanceLink, decodeInstance } from '../data/instit
 import { downloadBlob } from '../data/outputs';
 import { PRODUCER_CATALOG, initialize } from '../data/seed';
 import { PinInput } from './Saved';
+import { CloudCard } from './CloudCard';
+import { cloudConfig, getCloudState, registerRemoteRemesa } from '../data/cloud';
 
 export function SettingsPanel({ data }: { data: Data }) {
   const toast = useToast();
@@ -117,13 +119,15 @@ export function SettingsPanel({ data }: { data: Data }) {
         )}
       </section>
 
+      <CloudCard data={data} />
+
       <section className="card set-card">
         <h3>
           <Users size={18} /> Catálogo institucional de trabajadores
         </h3>
         {institutional.length ? (
           <p>
-            <span className="chip chip-ok">Activo</span> {institutional.filter(w => w.active).length} trabajadores · versión <b>{data.settings.institutionalVersion}</b>. Guardado de forma permanente en este dispositivo.
+            <span className="chip chip-ok">Activo</span> {institutional.filter(w => w.active).length} trabajadores · {data.settings.cloudCatalog ? <>origen: <b>catálogo central</b></> : <>versión <b>{data.settings.institutionalVersion}</b></>}. Guardado de forma permanente en este dispositivo.
           </p>
         ) : (
           <p>
@@ -443,6 +447,13 @@ function NewRemesaDialog({ info, onClose }: { info: NextInfo; onClose: () => voi
             className="primary"
             onClick={async () => {
               try {
+                if (cloudConfig() && (await db.settings.get('centralNumbering'))?.value) {
+                  // Modo central: la remesa se registra en el servidor (solo administradores) y se sincroniza.
+                  if (getCloudState().role !== 'admin') throw Error('La numeración es central: solo un administrador con sesión iniciada puede registrar la nueva remesa.');
+                  await registerRemoteRemesa({ prefix, startNumber: s, startPage: pg, totalPages: t, note });
+                  toast(`Remesa ${prefix}${s} registrada en el servidor. Próximo consecutivo: ${prefix}${s} (página ${pg}).`);
+                  return onClose();
+                }
                 const r = await registerRemesa({ prefix, startNumber: s, startPage: pg, totalPages: t, note });
                 toast(`Remesa ${r.id} registrada. Próximo consecutivo: ${r.prefix}${r.startNumber} (página ${r.startPage}).`);
                 onClose();

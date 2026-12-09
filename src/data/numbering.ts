@@ -147,11 +147,16 @@ export function saveReport(report: Report, assign?: Assigner): Promise<Report> {
     // Asignación externa (servidor): primero se obtiene el número, luego se guarda localmente.
     if (assign) {
       const a = await assign(report);
-      return db.transaction('rw', db.reports, db.settings, db.deleted, async () => {
-        if ((await db.reports.where('number').equals(a.number).count()) || (await db.deleted.get(a.number))) throw Error(`El número ${a.number} ya existe en este dispositivo. No se guardó para evitar un duplicado.`);
+      return db.transaction('rw', db.reports, db.settings, db.deleted, db.pending, async () => {
+        const dup = await db.reports.where('number').equals(a.number).first();
+        if (dup && report.uuid && dup.uuid === report.uuid) return dup; // reintento idempotente
+        if (dup || (await db.deleted.get(a.number))) throw Error(`El número ${a.number} ya existe en este dispositivo. No se guardó para evitar un duplicado.`);
         const saved: Report = { ...report, number: a.number, page: a.page ?? undefined, remesaId: a.remesaId ?? undefined, status: 'vigente', demo: false, createdAt: now, updatedAt: now };
         delete saved.id;
+        delete (saved as any).savedAt;
+        delete (saved as any).lastError;
         const id = await db.reports.add(saved);
+        if (report.uuid) await db.pending.delete(report.uuid);
         const p = parseNumber(a.number);
         if (p) {
           const last = Number((await db.settings.get('last'))?.value || 0);

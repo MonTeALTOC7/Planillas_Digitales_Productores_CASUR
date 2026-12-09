@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ClipboardList, Download, Files, Plus, RefreshCw, Users, WifiOff, Check } from 'lucide-react';
+import { BookOpen, ClipboardList, Download, Files, Plus, RefreshCw, Users, WifiOff, Check, CloudOff, Cloud } from 'lucide-react';
 import { db, today, uid, type Report } from './data/db';
 import { useData, type Data } from './data/store';
 import { initialize } from './data/seed';
@@ -12,6 +12,7 @@ import { Catalogs } from './views/Catalogs';
 import { Preview } from './views/Preview';
 import { ConfirmProvider, Field, Modal, ToastProvider, useConfirm, useMedia, useToast } from './components/ui';
 import { APP_VERSION } from './data/backup';
+import { OfflineError, onPendingAssigned, cloudAssigner, cloudConfig, initCloud, isCentral, useCloud } from './data/cloud';
 
 type Tab = 'nueva' | 'guardadas' | 'catalogos';
 const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = [
@@ -19,6 +20,7 @@ const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = 
   { id: 'guardadas', label: 'Planillas guardadas', short: 'Guardadas', icon: <Files size={19} /> },
   { id: 'catalogos', label: 'Catálogos', short: 'Catálogos', icon: <BookOpen size={19} /> },
 ];
+const newUuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => ((Math.random() * 16) | 0).toString(16)));
 const snapshot = (r: Report) => JSON.stringify({ date: r.date, author: r.author, authorCode: r.authorCode, lines: r.lines.map(({ uid: _u, ...l }) => l) });
 
 export default function Root() {
@@ -51,9 +53,10 @@ function App() {
   const [install, setInstall] = useState<any>(null);
   const [update, setUpdate] = useState<null | (() => void)>(null);
   const savingRef = useRef(false);
+  const cloud = useCloud();
 
   const setDraft = useCallback((r: Report | ((r: Report) => Report)) => setDraftState(r as any), []);
-  const dirty = !!draft.id ? snapshot(draft) !== baseline : draft.lines.length > 0;
+  const dirty = !!draft.id || baseline ? snapshot(draft) !== baseline : draft.lines.length > 0;
 
   /* ---------- Enlace de instancia (#instancia=…) ---------- */
   const takeInstance = useCallback(async () => {
@@ -73,6 +76,7 @@ function App() {
       try {
         await initialize();
         await takeInstance();
+        void initCloud();
         navigator.storage?.persist?.().catch(() => undefined);
         const saved = (await db.settings.get('draft'))?.value;
         if (saved?.draft) {
@@ -113,6 +117,25 @@ function App() {
   useEffect(() => {
     nextInfo().then(setNext);
   }, [data.reports.length, data.settings.last, data.settings.seriesPrefix, data.settings.remesas, data.settings.remesaActiva, data.deleted.length]);
+  // Planillas pendientes que recibieron número del servidor al reconectar
+  useEffect(
+    () =>
+      onPendingAssigned(async nums => {
+        toast(`Conexión recuperada: ${nums.length === 1 ? `la planilla pendiente recibió el número ${nums[0]}` : `${nums.length} planillas pendientes recibieron los números ${nums.join(', ')}`}.`, { ttl: 8000 });
+        const uuid = draftRef.current.uuid;
+        if (!uuid || draftRef.current.id) return;
+        const done = await db.reports.filter(x => x.uuid === uuid).first();
+        if (done && snapshot(draftRef.current) === baselineRef.current) {
+          setDraftState(done);
+          setBaseline(snapshot(done));
+        } else if (done) setDraftState(d => ({ ...d, id: done.id, number: done.number, page: done.page, remesaId: done.remesaId, status: done.status, createdAt: done.createdAt }));
+      }),
+    [],
+  );
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const baselineRef = useRef(baseline);
+  baselineRef.current = baseline;
   // Si la planilla en edición fue eliminada o anulada desde otra vista
   useEffect(() => {
     if (!booted || !draft.id || !data.ready) return;
@@ -130,9 +153,11 @@ function App() {
     return { author: r?.name || '', authorCode: r?.code || '' };
   }
   async function resetDraft() {
-    setDraftState({ number: '', date: today(), lines: [], ...(await defaultAuthor()) });
+    setDraftState({ number: '', date: today(), lines: [], uuid: newUuid(), ...(await defaultAuthor()) });
     setBaseline('');
   }
+  /** Modo central: el dispositivo ya se sincronizó con el servidor, que es quien asigna los números. */
+  const centralMode = !!cloudConfig() && !!data.settings.centralNumbering;
   async function newReport() {
     if (dirty && !(await confirm({ title: 'Iniciar una nueva planilla', body: <p>La planilla actual tiene cambios sin guardar. Si continúa, se descartarán.</p>, confirm: 'Descartar e iniciar', tone: 'danger' }))) return;
     await resetDraft();
@@ -168,8 +193,36 @@ function App() {
     savingRef.current = true;
     setSaving(true);
     try {
-      const isNew = !draft.id;
-      const saved = await saveReport({ ...draft, lines: draft.lines.map(l => ({ ...l, activity: l.activity.trim() })) });
+      let isNew = !draft.id;
+      let report: Report = { ...draft, uuid: draft.uuid || newUuid(), lines: draft.lines.map(l => ({ ...l, activity: l.activity.trim() })) };
+      if (isNew) {
+        // Si una planilla pendiente ya recibió número en segundo plano, se actualiza esa planilla.
+        const done = await db.reports.filter(x => x.uuid === report.uuid).first();
+        if (done) (report = { ...report, id: done.id, number: done.number }), (isNew = false);
+      }
+      if (isNew && centralMode) {
+        try {
+          if (!isCentral()) throw new OfflineError('Sin sesión');
+          await db.pending.put({ ...report, number: undefined, id: undefined, uuid: report.uuid!, savedAt: Date.now() } as any);
+          report = await saveReport(report, cloudAssigner);
+        } catch (e) {
+          if (!(e instanceof OfflineError)) {
+            await db.pending.delete(report.uuid!);
+            throw e;
+          }
+          await db.pending.put({ ...report, number: undefined, id: undefined, uuid: report.uuid!, savedAt: Date.now() } as any);
+          toast(`Planilla guardada en este dispositivo SIN número oficial (${cloud.status === 'signed-in' ? 'sin conexión' : 'sin sesión'}). Recibirá su consecutivo del servidor al reconectar. Queda en Planillas guardadas → Pendientes.`, { kind: 'warn', ttl: 9000 });
+          setDraftState({ ...report, number: '' });
+          setBaseline(snapshot(report));
+          return null;
+        }
+        setDraftState(report);
+        setBaseline(snapshot(report));
+        db.settings.put({ key: 'lastResponsible', value: report.authorCode });
+        toast(`Planilla ${report.number} guardada${report.page ? ` · página ${report.page}` : ''}. Consecutivo asignado por el servidor.`);
+        return report;
+      }
+      const saved = await saveReport(report);
       setDraftState(saved);
       setBaseline(snapshot(saved));
       db.settings.put({ key: 'lastResponsible', value: saved.authorCode });
@@ -215,7 +268,7 @@ function App() {
   async function draftOutput(kind: OutputKind) {
     if (kind === 'preview') {
       const provisional = !draft.number;
-      const r = { ...draft, number: draft.number || nextNumber || '—' };
+      const r = { ...draft, number: draft.number || (centralMode ? 'PENDIENTE' : nextNumber || '—') };
       setPreview({ report: r, blob: null, provisional, source: 'draft' });
       try {
         const blob = await makePdf(r, true);
@@ -251,7 +304,7 @@ function App() {
         setBaseline(snapshot(fresh));
         toast(`Editando ${r.number}. Al guardar se conserva el consecutivo.`, { kind: 'info' });
       } else {
-        setDraftState({ number: '', date: today(), author: r.author, authorCode: r.authorCode, lines: structuredClone(r.lines).map(l => ({ ...l, uid: uid() })) });
+        setDraftState({ number: '', date: today(), uuid: newUuid(), author: r.author, authorCode: r.authorCode, lines: structuredClone(r.lines).map(l => ({ ...l, uid: uid() })) });
         setBaseline('');
         toast(`Copia de ${r.number} lista. Recibirá un nuevo consecutivo al guardarla.`, { kind: 'info' });
       }
@@ -264,6 +317,16 @@ function App() {
       {!online && (
         <span className="status-pill offline">
           <WifiOff size={14} /> Sin conexión · todo funciona
+        </span>
+      )}
+      {data.pending.length > 0 && (
+        <button className="status-pill cloud pend" onClick={() => setTab('guardadas')} title="Planillas guardadas sin conexión, en espera de número oficial">
+          <CloudOff size={14} /> {data.pending.length} pendiente{data.pending.length > 1 ? 's' : ''} de número
+        </button>
+      )}
+      {centralMode && cloud.status === 'signed-in' && !!cloud.role && online && !data.pending.length && (
+        <span className="status-pill cloud" title={`Catálogo central sincronizado · ${cloud.email}`}>
+          <Cloud size={14} /> {cloud.syncing ? 'Sincronizando…' : 'Central'}
         </span>
       )}
       {install && (
@@ -337,9 +400,13 @@ function App() {
           <div className="banner banner-info">
             <Users size={18} />
             <span>
-              <b>Catálogo de trabajadores pendiente en este dispositivo.</b> Abra una vez su enlace privado de instancia o actívelo en Catálogos → Configuración. Los catálogos de haciendas, suertes, servicios y responsables ya están cargados.
+              <b>Catálogo de trabajadores pendiente en este dispositivo.</b>{' '}
+              {cloudConfig()
+                ? 'Inicie sesión una vez en Catálogos → Configuración → Catálogo central: los trabajadores se descargan y quedan disponibles sin conexión.'
+                : 'Abra una vez su enlace privado de instancia o actívelo en Catálogos → Configuración.'}{' '}
+              Los catálogos de haciendas, suertes, servicios y responsables ya están cargados.
             </span>
-            <button onClick={() => (setTab('catalogos'), setCatTab('settings'))}>Activar</button>
+            <button onClick={() => (setTab('catalogos'), setCatTab('settings'))}>{cloudConfig() ? 'Iniciar sesión' : 'Activar'}</button>
           </div>
         )}
         {tab === 'nueva' && (
@@ -350,6 +417,8 @@ function App() {
             dirty={dirty}
             nextNumber={nextNumber}
             next={next}
+            central={centralMode}
+            pendingSaved={!draft.number && !!baseline}
             saving={saving}
             onSave={() => save()}
             onOutput={draftOutput}
@@ -357,7 +426,20 @@ function App() {
             onAddResponsible={() => setAddResp(true)}
           />
         )}
-        {tab === 'guardadas' && <Saved data={data} onAction={savedAction} />}
+        {tab === 'guardadas' && (
+          <Saved
+            data={data}
+            onAction={savedAction}
+            onOpenPending={async p => {
+              if (dirty && !(await confirm({ title: 'Cambios sin guardar', body: <p>La planilla en edición tiene cambios sin guardar. Si continúa, se descartarán.</p>, confirm: 'Descartar y continuar', tone: 'danger' }))) return;
+              const { savedAt: _s, lastError: _e, ...r } = p;
+              const d = { ...r, number: '' } as Report;
+              setDraftState(d);
+              setBaseline(snapshot(d));
+              setTab('nueva');
+            }}
+          />
+        )}
         {tab === 'catalogos' && <Catalogs key={catTab || 'x'} data={data} initialTab={catTab} />}
         <footer className="app-foot">
           Planillas Digitales Productores CASUR · v{APP_VERSION} · Datos guardados localmente en este dispositivo

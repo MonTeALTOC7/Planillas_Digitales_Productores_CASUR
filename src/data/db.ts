@@ -13,6 +13,9 @@ export type Worker = {
   active: boolean;
   source: WorkerSource;
   updatedAt?: number;
+  /** Cambio local pendiente de enviar al catálogo central (solo administradores). */
+  cloudDirty?: boolean;
+  cloudVersion?: number;
 };
 export type Responsible = { code: string; name: string; role?: string; active: boolean };
 export type Farm = { code: string; name: string; lots: string[]; inactiveLots?: string[]; active?: boolean };
@@ -47,7 +50,11 @@ export type Report = {
   /** Página física de la remesa (control interno; nunca se imprime). Solo en planillas asignadas desde V0.3.0. */
   page?: number;
   remesaId?: string;
+  /** Identificador estable de la planilla (idempotencia de la numeración central). */
+  uuid?: string;
 };
+/** Planilla guardada sin conexión en modo central: aún no tiene número oficial. */
+export type PendingReport = Omit<Report, 'number' | 'id'> & { uuid: string; number?: undefined; savedAt: number; lastError?: string };
 export type DeletedReport = { number: string; date: string; author: string; authorCode: string; lines: number; deletedAt: number; page?: number; remesaId?: string };
 export type Setting = { key: string; value: any };
 
@@ -59,6 +66,7 @@ class Database extends Dexie {
   reports!: Table<Report, number>;
   deleted!: Table<DeletedReport, string>;
   settings!: Table<Setting, string>;
+  pending!: Table<PendingReport, string>;
   constructor() {
     super('casur-planillas-v1');
     this.version(1).stores({ workers: '&code,name', farms: '&code', services: '&[labor+sap+unit],labor,sap', reports: '++id,&number,date', settings: '&key' });
@@ -78,6 +86,8 @@ class Database extends Dexie {
           r.status = r.status || 'vigente';
         });
       });
+    // V0.3.0: planillas pendientes de número (modo central sin conexión). Solo agrega una tabla.
+    this.version(4).stores({ pending: '&uuid,savedAt' });
   }
 }
 export const db = new Database();

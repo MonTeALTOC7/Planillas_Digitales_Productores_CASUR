@@ -24,6 +24,10 @@ type Props = {
   dirty: boolean;
   nextNumber: string;
   next?: NextInfo | null;
+  /** Modo central: el servidor asigna el consecutivo al guardar. */
+  central?: boolean;
+  /** Guardada sin conexión, en espera de número oficial. */
+  pendingSaved?: boolean;
   saving: boolean;
   onSave: () => Promise<Report | null>;
   onOutput: (k: OutputKind) => void;
@@ -210,8 +214,8 @@ export function Editor(p: Props) {
 
   const allSel = rowSel.length > 0 && rowSel.length === keyed.length;
   const total = draft.lines.length;
-  const numberShown = draft.number || p.nextNumber || '—';
-  const exhausted = !draft.number && !!p.next?.exhausted;
+  const numberShown = draft.number || (p.central ? (p.pendingSaved ? 'Pendiente' : 'Por asignar') : p.nextNumber || '—');
+  const exhausted = !draft.number && !p.central && !!p.next?.exhausted;
   // Página física de control interno (nunca se imprime en los documentos).
   const pageInfo = draft.number
     ? draft.page
@@ -220,7 +224,7 @@ export function Editor(p: Props) {
           const m = remesaOf((data.settings.remesas as Remesa[]) || [], draft.number);
           return m ? { page: m.page, total: m.remesa.totalPages } : null;
         })()
-    : p.next?.page
+    : p.next?.page && !p.central
       ? { page: p.next.page, total: p.next.remesa.totalPages }
       : null;
 
@@ -233,7 +237,7 @@ export function Editor(p: Props) {
         {exhausted ? (
           <span className="chip chip-danger" title="Registre una nueva remesa en Catálogos → Configuración">Remesa agotada</span>
         ) : (
-          <span className={`chip ${draft.number ? (readOnly ? 'chip-danger' : 'chip-ok') : 'chip-muted'}`}>{draft.number ? (readOnly ? 'Anulada' : p.dirty ? 'Cambios sin guardar' : 'Guardada') : 'Se asigna al guardar'}</span>
+          <span className={`chip ${draft.number ? (readOnly ? 'chip-danger' : 'chip-ok') : p.pendingSaved ? 'chip-warn' : 'chip-muted'}`}>{draft.number ? (readOnly ? 'Anulada' : p.dirty ? 'Cambios sin guardar' : 'Guardada') : p.pendingSaved ? (p.dirty ? 'Pendiente · cambios sin guardar' : 'Guardada sin número · pendiente') : p.central ? 'Lo asigna el servidor al guardar' : 'Se asigna al guardar'}</span>
         )}
         {pageInfo && (
           <span className="hdr-page" title="Página física de la remesa. Control interno: no aparece en PDF, Excel ni PNG.">
