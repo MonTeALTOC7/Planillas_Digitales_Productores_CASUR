@@ -44,8 +44,11 @@ export type Report = {
   updatedAt?: number;
   voidedAt?: number;
   voidReason?: string;
+  /** Página física de la remesa (control interno; nunca se imprime). Solo en planillas asignadas desde V0.3.0. */
+  page?: number;
+  remesaId?: string;
 };
-export type DeletedReport = { number: string; date: string; author: string; authorCode: string; lines: number; deletedAt: number };
+export type DeletedReport = { number: string; date: string; author: string; authorCode: string; lines: number; deletedAt: number; page?: number; remesaId?: string };
 export type Setting = { key: string; value: any };
 
 class Database extends Dexie {

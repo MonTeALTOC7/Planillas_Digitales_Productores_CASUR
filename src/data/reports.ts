@@ -16,7 +16,7 @@ export async function deleteReports(ids: number[]) {
     for (const id of ids) {
       const r = await db.reports.get(id);
       if (!r) continue;
-      await db.deleted.put({ number: r.number, date: r.date, author: r.author, authorCode: r.authorCode, lines: r.lines.length, deletedAt: now });
+      await db.deleted.put({ number: r.number, date: r.date, author: r.author, authorCode: r.authorCode, lines: r.lines.length, deletedAt: now, page: r.page, remesaId: r.remesaId });
       await db.reports.delete(id);
       removed.push(r);
     }

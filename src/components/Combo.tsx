@@ -148,6 +148,7 @@ export function Combo({
           aria-autocomplete="list"
           disabled={disabled}
           value={open ? q : shown}
+          title={!open && shown ? shown : undefined}
           placeholder={open && shown ? shown : placeholder}
           autoComplete="off"
           spellCheck={false}

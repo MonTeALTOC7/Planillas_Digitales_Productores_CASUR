@@ -3,3 +3,5 @@ dist
 *.local
 private/
 test-results/
+
+tests/fixtures/**/enlace-instancia.txt

@@ -1,25 +1,29 @@
+import { Splitter, usePanelPref } from '../components/Splitter';
+import { DragHandle, SortableArea, SortableItem } from '../components/Sortable';
+import { remesaOf, type NextInfo, type Remesa } from '../data/numbering';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowUp, Ban, Check, ClipboardList, Copy, Ellipsis, Eraser, Eye, FileDown, FileSpreadsheet, FilePlus2, Pencil, Plus, Printer, RotateCcw,
+  ArrowDown, ArrowUp, ArrowUpDown, Ban, Check, ClipboardList, Copy, Ellipsis, Eraser, Eye, FileDown, FileImage, FileSpreadsheet, FilePlus2, Pencil, Plus, Printer, RotateCcw,
   Save, Search, Share2, Trash2, TriangleAlert, Undo2, UserRound, Users, X,
 } from 'lucide-react';
 import { dateLabel, lineWorkerCode, norm, sameLine, serviceKey, uid, type Line, type Report, type Worker } from '../data/db';
 import { farmOptions, laborOptions, lotOptions, responsibleOptions, serviceOptions, isLotInactive, type Data } from '../data/store';
 import { Combo } from '../components/Combo';
-import { Field, Menu, Modal, useConfirm, useMedia, useToast } from '../components/ui';
+import { Field, Menu, Modal, selectOnFocus, useConfirm, useMedia, useToast } from '../components/ui';
 import { db } from '../data/db';
 
 export const MAX_LINES = 28;
 type Capture = { farm: string; lot: string; labor: string; service: string; activity: string; quantity: string };
 const CAPTURE_KEY = 'casur.capture.v2';
 
-export type OutputKind = 'preview' | 'pdf' | 'xlsx' | 'print' | 'share';
+export type OutputKind = 'preview' | 'pdf' | 'png' | 'xlsx' | 'print' | 'share';
 type Props = {
   data: Data;
   draft: Report;
   setDraft: (r: Report | ((r: Report) => Report)) => void;
   dirty: boolean;
   nextNumber: string;
+  next?: NextInfo | null;
   saving: boolean;
   onSave: () => Promise<Report | null>;
   onOutput: (k: OutputKind) => void;
@@ -35,6 +39,7 @@ export function Editor(p: Props) {
   const confirm = useConfirm();
   const mobile = useMedia('(max-width: 900px)');
   const [pane, setPane] = useState<'captura' | 'planilla'>('captura');
+  const [panel, setPanel] = usePanelPref();
   const readOnly = draft.status === 'anulada';
 
   /* ---- Captura ---- */
@@ -172,12 +177,17 @@ export function Editor(p: Props) {
   };
   undoRef.current = undo;
   const updateLine = (i: number, patch: Partial<Line>) => commit(draft.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const move = (i: number, d: number) => {
+  /** Mueve un renglón a otra posición (arrastre, teclado, subir/bajar o «Mover a…»). Se puede deshacer. */
+  const moveTo = (from: number, to: number, announce = true) => {
+    if (from === to || from < 0 || to < 0 || from >= draft.lines.length || to >= draft.lines.length) return;
     const lines = [...draft.lines];
-    if (i + d < 0 || i + d >= lines.length) return;
-    [lines[i], lines[i + d]] = [lines[i + d], lines[i]];
-    commit(lines);
+    const [row] = lines.splice(from, 1);
+    lines.splice(to, 0, row);
+    commit(lines, true);
+    if (announce) toast(`Renglón ${from + 1} movido a la posición ${to + 1}.`, { kind: 'info', ttl: 3500, action: { label: 'Deshacer', run: () => undoRef.current() } });
   };
+  const move = (i: number, d: number) => moveTo(i, i + d, false);
+  const [moving, setMoving] = useState<number | null>(null);
   const duplicate = (i: number) => {
     if (draft.lines.length >= MAX_LINES) return toast(`Máximo ${MAX_LINES} renglones por planilla.`, { kind: 'error' });
     const lines = [...draft.lines];
@@ -200,7 +210,19 @@ export function Editor(p: Props) {
 
   const allSel = rowSel.length > 0 && rowSel.length === keyed.length;
   const total = draft.lines.length;
-  const numberShown = draft.number || p.nextNumber;
+  const numberShown = draft.number || p.nextNumber || '—';
+  const exhausted = !draft.number && !!p.next?.exhausted;
+  // Página física de control interno (nunca se imprime en los documentos).
+  const pageInfo = draft.number
+    ? draft.page
+      ? { page: draft.page, total: (data.settings.remesas as Remesa[] | undefined)?.find(x => x.id === draft.remesaId)?.totalPages }
+      : (() => {
+          const m = remesaOf((data.settings.remesas as Remesa[]) || [], draft.number);
+          return m ? { page: m.page, total: m.remesa.totalPages } : null;
+        })()
+    : p.next?.page
+      ? { page: p.next.page, total: p.next.remesa.totalPages }
+      : null;
 
   /* ---- Encabezado de la planilla ---- */
   const header = (
@@ -208,7 +230,17 @@ export function Editor(p: Props) {
       <div className="hdr-number">
         <span className="eyebrow">Consecutivo</span>
         <strong className="doc-number">{numberShown}</strong>
-        <span className={`chip ${draft.number ? (readOnly ? 'chip-danger' : 'chip-ok') : 'chip-muted'}`}>{draft.number ? (readOnly ? 'Anulada' : p.dirty ? 'Cambios sin guardar' : 'Guardada') : 'Se asigna al guardar'}</span>
+        {exhausted ? (
+          <span className="chip chip-danger" title="Registre una nueva remesa en Catálogos → Configuración">Remesa agotada</span>
+        ) : (
+          <span className={`chip ${draft.number ? (readOnly ? 'chip-danger' : 'chip-ok') : 'chip-muted'}`}>{draft.number ? (readOnly ? 'Anulada' : p.dirty ? 'Cambios sin guardar' : 'Guardada') : 'Se asigna al guardar'}</span>
+        )}
+        {pageInfo && (
+          <span className="hdr-page" title="Página física de la remesa. Control interno: no aparece en PDF, Excel ni PNG.">
+            Página {pageInfo.page}
+            {pageInfo.total ? ` de ${pageInfo.total}` : ''}
+          </span>
+        )}
       </div>
       <Field label="Fecha" className="hdr-date" hint={dateLabel(draft.date)}>
         <input type="date" value={draft.date} disabled={readOnly} onChange={e => e.target.value && setDraft(r => ({ ...r, date: e.target.value }))} />
@@ -383,7 +415,7 @@ export function Editor(p: Props) {
           </Field>
             <Field label="Cantidad" className="qty-field">
               <div className="qty-input">
-                <input inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value) }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
+                <input {...selectOnFocus} inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value) }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
                 <span className="unit">{service?.unit || 'UM'}</span>
               </div>
             </Field>
@@ -433,6 +465,7 @@ export function Editor(p: Props) {
     { label: 'Duplicar', icon: <Copy size={16} />, onClick: () => duplicate(i), disabled: total >= MAX_LINES },
     { label: 'Mover hacia arriba', icon: <ArrowUp size={16} />, onClick: () => move(i, -1), disabled: i === 0 },
     { label: 'Mover hacia abajo', icon: <ArrowDown size={16} />, onClick: () => move(i, 1), disabled: i === total - 1 },
+    { label: 'Mover a posición…', icon: <ArrowUpDown size={16} />, onClick: () => setMoving(i), disabled: total < 2 },
     'sep' as const,
     { label: 'Eliminar', icon: <Trash2 size={16} />, danger: true, onClick: () => removeRows([keyed[i].uid!], `Renglón ${i + 1} eliminado.`) },
   ];
@@ -453,15 +486,23 @@ export function Editor(p: Props) {
           </tr>
         </thead>
         <tbody>
+          <SortableArea ids={keyed.map(l => l.uid!)} onMove={moveTo} disabled={readOnly}>
           {keyed.map((l, i) => {
             const on = rowSel.includes(l.uid!);
             const f = data.farms.find(x => x.code === l.farm);
             return (
-              <tr key={l.uid} className={`${on ? 'on' : ''} ${dupIdx.has(i) ? 'dup' : ''}`}>
+              <SortableItem as="tr" id={l.uid!} key={l.uid} disabled={readOnly} className={`${on ? 'on' : ''} ${dupIdx.has(i) ? 'dup' : ''}`}>
+                {h => (
+                <>
                 <td className="c-chk">
                   <input type="checkbox" aria-label={`Seleccionar renglón ${i + 1}`} checked={on} disabled={readOnly} onChange={e => setRowSel(s => (e.target.checked ? [...s, l.uid!] : s.filter(x => x !== l.uid)))} />
                 </td>
-                <td className="c-n">{i + 1}</td>
+                <td className="c-n">
+                  <span className="n-cell">
+                    {!readOnly && <DragHandle h={h} label={`Arrastrar renglón ${i + 1}`} />}
+                    <span>{i + 1}</span>
+                  </span>
+                </td>
                 <td>
                   <div className="t-worker">
                     <strong>{l.worker.name}</strong>
@@ -493,7 +534,7 @@ export function Editor(p: Props) {
                 </td>
                 <td className="c-qty">
                   <div className="cell-qty">
-                    <input aria-label={`Cantidad ${i + 1}`} inputMode="decimal" value={l.quantity} disabled={readOnly} onChange={e => updateLine(i, { quantity: cleanQty(e.target.value) })} onBlur={e => e.target.value !== '' && Number.isFinite(Number(e.target.value)) && updateLine(i, { quantity: Number(e.target.value).toFixed(Math.max(2, (e.target.value.split('.')[1] || '').length)) })} />
+                    <input aria-label={`Cantidad ${i + 1}`} inputMode="decimal" value={l.quantity} disabled={readOnly} onChange={e => updateLine(i, { quantity: cleanQty(e.target.value) })} onFocus={selectOnFocus.onFocus} onMouseUp={selectOnFocus.onMouseUp} onBlur={e => (selectOnFocus.onBlur(e), e.target.value !== '' && Number.isFinite(Number(e.target.value)) && updateLine(i, { quantity: Number(e.target.value).toFixed(Math.max(2, (e.target.value.split('.')[1] || '').length)) }))} />
                     <small>{l.unit}</small>
                   </div>
                 </td>
@@ -506,21 +547,27 @@ export function Editor(p: Props) {
                       <button className="icon-btn ghost" title="Duplicar" aria-label={`Duplicar renglón ${i + 1}`} onClick={() => duplicate(i)} disabled={total >= MAX_LINES}>
                         <Copy size={16} />
                       </button>
-                      <button className="icon-btn ghost" title="Subir" aria-label={`Subir renglón ${i + 1}`} onClick={() => move(i, -1)} disabled={i === 0}>
-                        <ArrowUp size={16} />
-                      </button>
-                      <button className="icon-btn ghost" title="Bajar" aria-label={`Bajar renglón ${i + 1}`} onClick={() => move(i, 1)} disabled={i === total - 1}>
-                        <ArrowDown size={16} />
-                      </button>
                       <button className="icon-btn ghost danger-icon" title="Eliminar" aria-label={`Eliminar renglón ${i + 1}`} onClick={() => removeRows([l.uid!], `Renglón ${i + 1} eliminado.`)}>
                         <Trash2 size={16} />
                       </button>
+                      <Menu
+                        trigger={<Ellipsis size={17} />}
+                        label={`Más acciones del renglón ${i + 1}`}
+                        items={[
+                          { label: 'Subir', icon: <ArrowUp size={16} />, onClick: () => move(i, -1), disabled: i === 0 },
+                          { label: 'Bajar', icon: <ArrowDown size={16} />, onClick: () => move(i, 1), disabled: i === total - 1 },
+                          { label: 'Mover a posición…', icon: <ArrowUpDown size={16} />, onClick: () => setMoving(i), disabled: total < 2 },
+                        ]}
+                      />
                     </div>
                   )}
                 </td>
-              </tr>
+                </>
+                )}
+              </SortableItem>
             );
           })}
+          </SortableArea>
         </tbody>
       </table>
     </div>
@@ -528,10 +575,14 @@ export function Editor(p: Props) {
 
   const cards = (
     <div className="line-cards">
+      <SortableArea ids={keyed.map(l => l.uid!)} onMove={moveTo} disabled={readOnly}>
       {keyed.map((l, i) => {
         const on = rowSel.includes(l.uid!);
         return (
-          <div key={l.uid} className={`line-card ${on ? 'on' : ''} ${dupIdx.has(i) ? 'dup' : ''}`}>
+          <SortableItem as="div" id={l.uid!} key={l.uid} disabled={readOnly} className={`line-card ${readOnly ? 'ro' : ''} ${on ? 'on' : ''} ${dupIdx.has(i) ? 'dup' : ''}`}>
+            {h => (
+            <>
+            {!readOnly && <DragHandle h={h} label={`Arrastrar renglón ${i + 1}`} />}
             <button className="lc-n" aria-label={`Seleccionar renglón ${i + 1}`} aria-pressed={on} disabled={readOnly} onClick={() => setRowSel(s => (on ? s.filter(x => x !== l.uid) : [...s, l.uid!]))}>
               {on ? <Check size={16} strokeWidth={3} /> : i + 1}
             </button>
@@ -550,13 +601,16 @@ export function Editor(p: Props) {
               )}
             </button>
             <div className="lc-qty">
-              <input aria-label={`Cantidad ${i + 1}`} inputMode="decimal" value={l.quantity} disabled={readOnly} onChange={e => updateLine(i, { quantity: cleanQty(e.target.value) })} onBlur={e => e.target.value !== '' && Number.isFinite(Number(e.target.value)) && updateLine(i, { quantity: Number(e.target.value).toFixed(Math.max(2, (e.target.value.split('.')[1] || '').length)) })} />
+              <input aria-label={`Cantidad ${i + 1}`} inputMode="decimal" value={l.quantity} disabled={readOnly} onChange={e => updateLine(i, { quantity: cleanQty(e.target.value) })} onFocus={selectOnFocus.onFocus} onMouseUp={selectOnFocus.onMouseUp} onBlur={e => (selectOnFocus.onBlur(e), e.target.value !== '' && Number.isFinite(Number(e.target.value)) && updateLine(i, { quantity: Number(e.target.value).toFixed(Math.max(2, (e.target.value.split('.')[1] || '').length)) }))} />
               <small>{l.unit}</small>
             </div>
             {!readOnly && <Menu trigger={<Ellipsis size={18} />} items={rowMenu(i)} label={`Acciones del renglón ${i + 1}`} />}
-          </div>
+            </>
+            )}
+          </SortableItem>
         );
       })}
+      </SortableArea>
     </div>
   );
 
@@ -588,6 +642,9 @@ export function Editor(p: Props) {
       </button>
       {!mobile && (
         <>
+          <button onClick={() => p.onOutput('png')} disabled={!total}>
+            <FileImage size={17} /> PNG
+          </button>
           <button onClick={() => p.onOutput('xlsx')} disabled={!total}>
             <FileSpreadsheet size={17} /> Excel
           </button>
@@ -603,6 +660,7 @@ export function Editor(p: Props) {
         <Menu
           trigger={<Ellipsis size={20} />}
           items={[
+            { label: 'Descargar PNG', icon: <FileImage size={16} />, onClick: () => p.onOutput('png'), disabled: !total },
             { label: 'Exportar Excel', icon: <FileSpreadsheet size={16} />, onClick: () => p.onOutput('xlsx'), disabled: !total },
             { label: 'Imprimir', icon: <Printer size={16} />, onClick: () => p.onOutput('print'), disabled: !total },
             { label: 'Compartir PDF', icon: <Share2 size={16} />, onClick: () => p.onOutput('share'), disabled: !total },
@@ -632,8 +690,12 @@ export function Editor(p: Props) {
           </button>
         </div>
       )}
-      <div className={`workspace ${readOnly ? 'read-only' : ''}`}>
-        {(!mobile || pane === 'captura') && !readOnly && capture}
+      <div
+        className={`workspace ${readOnly ? 'read-only' : ''} ${!mobile && !readOnly ? 'split' : ''} ${!mobile && panel.collapsed ? 'cap-collapsed' : ''}`}
+        style={!mobile && !readOnly ? ({ '--cap-w': `${panel.width}px` } as React.CSSProperties) : undefined}
+      >
+        {(!mobile || pane === 'captura') && !readOnly && !(!mobile && panel.collapsed) && capture}
+        {!mobile && !readOnly && <Splitter pref={panel} setPref={setPanel} />}
         {(!mobile || pane === 'planilla' || readOnly) && (
           <div className="sheet-col">
             {!mobile && header}
@@ -646,6 +708,18 @@ export function Editor(p: Props) {
         )}
       </div>
       {mobile && (pane === 'planilla' || readOnly) && actions}
+      {moving !== null && draft.lines[moving] && (
+        <MoveDialog
+          index={moving}
+          total={total}
+          name={draft.lines[moving].worker.name}
+          onClose={() => setMoving(null)}
+          onMove={to => {
+            moveTo(moving, to);
+            setMoving(null);
+          }}
+        />
+      )}
       {editing !== null && draft.lines[editing] && (
         <LineEditor
           data={data}
@@ -755,9 +829,39 @@ function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate 
           <input value={l.activity} maxLength={45} onChange={e => setL({ ...l, activity: e.target.value })} />
         </Field>
         <Field label={`Cantidad · ${l.unit || 'UM'}`}>
-          <input className="qty-big" inputMode="decimal" value={l.quantity} onChange={e => setL({ ...l, quantity: cleanQty(e.target.value) })} />
+          <input {...selectOnFocus} className="qty-big" inputMode="decimal" aria-label="Cantidad del renglón" value={l.quantity} onChange={e => setL({ ...l, quantity: cleanQty(e.target.value) })} />
         </Field>
       </div>
+    </Modal>
+  );
+}
+
+/** «Mover a posición…»: alternativa directa al arrastre. */
+function MoveDialog({ index, total, name, onClose, onMove }: { index: number; total: number; name: string; onClose: () => void; onMove: (to: number) => void }) {
+  const [v, setV] = useState(String(index + 1));
+  const n = Number(v);
+  const valid = Number.isInteger(n) && n >= 1 && n <= total;
+  return (
+    <Modal
+      size="sm"
+      title={`Mover renglón ${index + 1}`}
+      subtitle={name}
+      icon={<ArrowUpDown size={18} />}
+      onClose={onClose}
+      footer={
+        <>
+          <button onClick={onClose}>Cancelar</button>
+          <button className="primary" disabled={!valid || n === index + 1} onClick={() => onMove(n - 1)}>
+            <Check size={16} /> Mover
+          </button>
+        </>
+      }
+    >
+      <form onSubmit={e => (e.preventDefault(), valid && n !== index + 1 && onMove(n - 1))}>
+        <Field label={`Nueva posición (1 a ${total})`} hint="Los demás renglones se desplazan y se vuelven a numerar.">
+          <input {...selectOnFocus} autoFocus inputMode="numeric" value={v} onChange={e => setV(e.target.value.replace(/\D/g, ''))} aria-label="Nueva posición" />
+        </Field>
+      </form>
     </Modal>
   );
 }

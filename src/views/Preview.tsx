@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileDown, FileSpreadsheet, Maximize2, Printer, Share2, X, ZoomIn, ZoomOut, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { FileDown, FileImage, FileSpreadsheet, Maximize2, Printer, Share2, X, ZoomIn, ZoomOut, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { dateLabel, type Report } from '../data/db';
 import { openPdf, renderPage } from '../data/outputs';
 import type { OutputKind } from './Editor';
@@ -85,6 +85,9 @@ export function Preview({ report, blob, provisional, error, onClose, onAction }:
           </button>
           <button onClick={() => onAction('print')}>
             <Printer size={17} /> <span>Imprimir</span>
+          </button>
+          <button onClick={() => onAction('png')}>
+            <FileImage size={17} /> <span>PNG</span>
           </button>
           <button onClick={() => onAction('xlsx')}>
             <FileSpreadsheet size={17} /> <span>Excel</span>

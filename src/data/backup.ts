@@ -1,5 +1,5 @@
 import { db, type Worker, type Responsible, type Farm, type Service, type Report, type DeletedReport, type Setting } from './db';
-import { parseNumber } from './numbering';
+import { mergeRemesas, parseNumber } from './numbering';
 
 export const APP_VERSION = __APP_VERSION__;
 const EXCLUDED_SETTINGS = new Set(['pinHash', 'draft']);
@@ -118,6 +118,8 @@ export async function replaceWithBackup(b: Backup) {
   return db.transaction('rw', [db.workers, db.responsibles, db.farms, db.services, db.reports, db.deleted, db.settings], async () => {
     const pin = await db.settings.get('pinHash');
     const keepLast = Number((await db.settings.get('last'))?.value || 0);
+    const keepRemesas = (await db.settings.get('remesas'))?.value;
+    const keepActive = await db.settings.get('remesaActiva');
     await Promise.all([db.workers.clear(), db.responsibles.clear(), db.farms.clear(), db.services.clear(), db.reports.clear(), db.deleted.clear(), db.settings.clear()]);
     await db.workers.bulkPut(b.workers);
     await db.responsibles.bulkPut(b.responsibles);
@@ -127,12 +129,17 @@ export async function replaceWithBackup(b: Backup) {
     await db.deleted.bulkPut(b.deleted);
     await db.settings.bulkPut(b.settings.filter(s => !EXCLUDED_SETTINGS.has(s.key)));
     if (pin) await db.settings.put(pin);
+    // El historial de remesas nunca se pierde: se une con el del respaldo.
+    await db.settings.put({ key: 'remesas', value: mergeRemesas(keepRemesas, b.settings.find(s => s.key === 'remesas')?.value) });
+    if (keepActive) await db.settings.put(keepActive);
     // El consecutivo de este dispositivo nunca retrocede, aun después de restaurar.
     await db.settings.put({ key: 'last', value: Math.max(keepLast, Number(b.settings.find(s => s.key === 'last')?.value || 0)) });
   });
 }
 
 async function syncCounter(settings: Setting[]) {
+  const localRemesas = (await db.settings.get('remesas'))?.value;
+  await db.settings.put({ key: 'remesas', value: mergeRemesas(localRemesas, settings.find(s => s.key === 'remesas')?.value) });
   const incoming = Number(settings.find(s => s.key === 'last')?.value || 0);
   const current = Number((await db.settings.get('last'))?.value || 0);
   let max = Math.max(incoming, current);
@@ -148,8 +155,8 @@ export async function resetAll() {
   return db.transaction('rw', [db.workers, db.responsibles, db.farms, db.services, db.reports, db.deleted, db.settings], async () => {
     const reports = await db.reports.toArray();
     const now = Date.now();
-    for (const r of reports) if (!(await db.deleted.get(r.number))) await db.deleted.add({ number: r.number, date: r.date, author: r.author, authorCode: r.authorCode, lines: r.lines.length, deletedAt: now });
-    const keep = await Promise.all(['last', 'seriesPrefix', 'pinHash'].map(k => db.settings.get(k)));
+    for (const r of reports) if (!(await db.deleted.get(r.number))) await db.deleted.add({ number: r.number, date: r.date, author: r.author, authorCode: r.authorCode, lines: r.lines.length, deletedAt: now, page: r.page, remesaId: r.remesaId });
+    const keep = await Promise.all(['last', 'seriesPrefix', 'pinHash', 'remesas', 'remesaActiva'].map(k => db.settings.get(k)));
     await Promise.all([db.workers.clear(), db.responsibles.clear(), db.farms.clear(), db.services.clear(), db.reports.clear(), db.settings.clear()]);
     for (const s of keep) if (s) await db.settings.put(s);
   });

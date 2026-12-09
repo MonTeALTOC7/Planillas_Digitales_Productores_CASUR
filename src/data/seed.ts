@@ -1,9 +1,9 @@
 import { db, type Farm, type Service } from './db';
-import { BASE_LAST } from './numbering';
+import { INITIAL_REMESA } from './numbering';
 import producers from './productores.json';
 import services from './servicios.json';
 
-export const SEED_VERSION = '0.2.0';
+export const SEED_VERSION = '0.3.0';
 export const PRODUCER_CATALOG = {
   version: '2026.11.22-aforo.1102',
   aforo: '12-Oct-2026',
@@ -68,10 +68,12 @@ export async function initialize() {
     const defFarm = (await db.settings.get('defaultFarm'))?.value;
     if (!defFarm || !(await db.farms.get(defFarm))) await db.settings.put({ key: 'defaultFarm', value: DEFAULT_FARM });
 
-    // 5. Consecutivo: nunca se reduce. Base histórica A179937.
-    const last = Number((await db.settings.get('last'))?.value || 0);
-    if (!(await db.settings.get('seriesPrefix'))) await db.settings.put({ key: 'seriesPrefix', value: 'A' });
-    if (last < BASE_LAST && (await db.settings.get('seriesPrefix'))?.value === 'A') await db.settings.put({ key: 'last', value: BASE_LAST });
+    // 5. Consecutivo por remesa (V0.3.0). La remesa inicial A180112 = página 200 de 500.
+    //    El próximo número se calcula como el mayor entre la remesa y todo lo utilizado
+    //    (planillas y eliminadas): nunca retrocede ni reutiliza. Las planillas históricas no se tocan.
+    if (!(await db.settings.get('remesas'))) await db.settings.put({ key: 'remesas', value: [INITIAL_REMESA] });
+    if (!(await db.settings.get('remesaActiva'))) await db.settings.put({ key: 'remesaActiva', value: INITIAL_REMESA.id });
+    if (!(await db.settings.get('seriesPrefix'))) await db.settings.put({ key: 'seriesPrefix', value: INITIAL_REMESA.prefix });
 
     // 6. Trabajadores ficticios heredados: se desactivan del catálogo operativo (no se borran).
     await db.workers.toCollection().modify(w => {

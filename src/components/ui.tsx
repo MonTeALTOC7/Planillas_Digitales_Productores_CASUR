@@ -249,3 +249,25 @@ export function useMedia(query: string) {
   }, [query]);
   return m;
 }
+
+/**
+ * Selecciona todo el contenido al recibir el foco para reemplazar el valor escribiendo directamente.
+ * Funciona con ratón (evita que el clic deshaga la selección) y con pantallas táctiles.
+ */
+export const selectOnFocus = {
+  onFocus: (e: React.FocusEvent<HTMLInputElement>) => {
+    const t = e.currentTarget;
+    t.dataset.fresh = '1';
+    t.select();
+    setTimeout(() => document.activeElement === t && t.select(), 0);
+  },
+  onMouseUp: (e: React.MouseEvent<HTMLInputElement>) => {
+    if (e.currentTarget.dataset.fresh) {
+      e.preventDefault();
+      delete e.currentTarget.dataset.fresh;
+    }
+  },
+  onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+    delete e.currentTarget.dataset.fresh;
+  },
+};

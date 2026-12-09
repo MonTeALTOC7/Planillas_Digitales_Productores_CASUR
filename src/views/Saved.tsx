@@ -1,14 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Ban, Copy, Ellipsis, Eye, FileDown, FileSpreadsheet, FolderOpen, History, Pencil, Printer, Search, Share2, Trash2, X, KeyRound, TriangleAlert, Files } from 'lucide-react';
+import { Ban, Copy, Ellipsis, Eye, FileDown, FileImage, FileSpreadsheet, FolderOpen, History, Pencil, Printer, Search, Share2, Trash2, X, KeyRound, TriangleAlert, Files } from 'lucide-react';
 import { dateLabel, norm, reportFarms, type Report } from '../data/db';
 import type { Data } from '../data/store';
 import { Combo } from '../components/Combo';
 import { Field, Menu, Modal, useMedia, useToast } from '../components/ui';
 import { verifyPin } from '../data/pin';
 import { deleteReports, voidReport } from '../data/reports';
+import { remesaOf, type Remesa } from '../data/numbering';
 
 type Status = 'todas' | 'vigente' | 'anulada' | 'prueba';
-export type SavedAction = 'open' | 'edit' | 'duplicate' | 'preview' | 'pdf' | 'xlsx' | 'print' | 'share';
+export type SavedAction = 'open' | 'edit' | 'duplicate' | 'preview' | 'pdf' | 'png' | 'xlsx' | 'print' | 'share';
 
 const statusOf = (r: Report): Exclude<Status, 'todas'> => (r.status === 'anulada' ? 'anulada' : r.demo ? 'prueba' : 'vigente');
 const STATUS_LABEL = { vigente: 'Vigente', anulada: 'Anulada', prueba: 'Prueba' };
@@ -26,6 +27,9 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
   const [deleting, setDeleting] = useState<Report[] | null>(null);
   const [voiding, setVoiding] = useState<Report | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
+  // Página física (control interno): la guardada en el registro o la derivada de la remesa.
+  const remesas = (data.settings.remesas as Remesa[]) || [];
+  const pageOf = (r: { number: string; page?: number }) => r.page ?? remesaOf(remesas, r.number)?.page ?? null;
 
   const farmName = (c: string) => data.farms.find(f => f.code === c)?.name || c;
   const farmText = (r: Report) => {
@@ -70,6 +74,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
     'sep' as const,
     { label: 'Vista previa', icon: <Eye size={16} />, onClick: () => onAction('preview', r) },
     { label: 'Descargar PDF', icon: <FileDown size={16} />, onClick: () => onAction('pdf', r) },
+    { label: 'Descargar PNG', icon: <FileImage size={16} />, onClick: () => onAction('png', r) },
     { label: 'Exportar Excel', icon: <FileSpreadsheet size={16} />, onClick: () => onAction('xlsx', r) },
     { label: 'Imprimir', icon: <Printer size={16} />, onClick: () => onAction('print', r) },
     { label: 'Compartir', icon: <Share2 size={16} />, onClick: () => onAction('share', r) },
@@ -176,6 +181,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                   </span>
                   <span className="sc-meta">
                     {dateLabel(r.date)} · {r.author}
+                    {pageOf(r) !== null && <span className="page-tag"> · pág. {pageOf(r)}</span>}
                   </span>
                   <span className="sc-meta">
                     {farmText(r)} · {workersOf(r)} trab. · {r.lines.length} reg.
@@ -194,6 +200,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                     <input type="checkbox" aria-label="Seleccionar todas" checked={sel.length > 0 && sel.length === list.length} onChange={e => setSel(e.target.checked ? list.map(r => r.id!) : [])} />
                   </th>
                   <th>Consecutivo</th>
+                  <th className="num" title="Página física de la remesa (control interno)">Pág.</th>
                   <th>Fecha</th>
                   <th>Responsable</th>
                   <th>Hacienda</th>
@@ -212,6 +219,7 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                     <td>
                       <b className="doc-number sm">{r.number}</b>
                     </td>
+                    <td className="num page-tag">{pageOf(r) ?? '—'}</td>
                     <td>{dateLabel(r.date)}</td>
                     <td>
                       {r.author} <span className="muted">· {r.authorCode}</span>
@@ -251,7 +259,10 @@ export function Saved({ data, onAction }: { data: Data; onAction: (a: SavedActio
                 .map(d => (
                   <div key={d.number}>
                     <b>{d.number}</b>
-                    <span>{dateLabel(d.date)}</span>
+                    <span>
+                      {dateLabel(d.date)}
+                      {pageOf(d) !== null && <span className="page-tag"> · pág. {pageOf(d)}</span>}
+                    </span>
                     <span>
                       {d.author} · {d.lines} reg.
                     </span>

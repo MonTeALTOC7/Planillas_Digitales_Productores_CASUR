@@ -4,8 +4,8 @@ import { db, today, uid, type Report } from './data/db';
 import { useData, type Data } from './data/store';
 import { initialize } from './data/seed';
 import { applyInstance, decodeInstance, takeInstanceFromLocation } from './data/institutional';
-import { peekNext, saveReport } from './data/numbering';
-import { downloadBlob, fileNameFor, makeExcel, makePdf, printPdf, sharePdf } from './data/outputs';
+import { nextInfo, saveReport, type NextInfo } from './data/numbering';
+import { downloadBlob, fileNameFor, makeExcel, makePdf, makePng, printPdf, sharePdf } from './data/outputs';
 import { Editor, MAX_LINES, type OutputKind } from './views/Editor';
 import { Saved, type SavedAction } from './views/Saved';
 import { Catalogs } from './views/Catalogs';
@@ -42,7 +42,8 @@ function App() {
   const [catTab, setCatTab] = useState<'workers' | 'settings' | undefined>();
   const [draft, setDraftState] = useState<Report>({ number: '', date: today(), lines: [], author: '', authorCode: '' });
   const [baseline, setBaseline] = useState('');
-  const [nextNumber, setNextNumber] = useState('');
+  const [next, setNext] = useState<NextInfo | null>(null);
+  const nextNumber = next?.number || '';
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ report: Report; blob: Blob | null; provisional: boolean; source: 'draft' | 'saved'; error?: string } | null>(null);
   const [addResp, setAddResp] = useState(false);
@@ -110,8 +111,8 @@ function App() {
     return () => clearTimeout(t);
   }, [draft, baseline, booted]);
   useEffect(() => {
-    peekNext().then(setNextNumber);
-  }, [data.reports.length, data.settings.last, data.settings.seriesPrefix, data.deleted.length]);
+    nextInfo().then(setNext);
+  }, [data.reports.length, data.settings.last, data.settings.seriesPrefix, data.settings.remesas, data.settings.remesaActiva, data.deleted.length]);
   // Si la planilla en edición fue eliminada o anulada desde otra vista
   useEffect(() => {
     if (!booted || !draft.id || !data.ready) return;
@@ -172,7 +173,7 @@ function App() {
       setDraftState(saved);
       setBaseline(snapshot(saved));
       db.settings.put({ key: 'lastResponsible', value: saved.authorCode });
-      if (!silent || isNew) toast(isNew ? `Planilla ${saved.number} guardada. Consecutivo asignado.` : `Planilla ${saved.number} actualizada. El consecutivo no cambió.`);
+      if (!silent || isNew) toast(isNew ? `Planilla ${saved.number} guardada${saved.page ? ` · página ${saved.page}` : ''}. Consecutivo asignado.` : `Planilla ${saved.number} actualizada. El consecutivo no cambió.`);
       return saved;
     } catch (e) {
       toast((e as Error).message, { kind: 'error' });
@@ -191,6 +192,10 @@ function App() {
         return toast(`Excel de ${r.number} descargado.`);
       }
       const blob = await makePdf(r);
+      if (kind === 'png') {
+        await downloadBlob(await makePng(blob), await fileNameFor(r, 'png'));
+        return toast(`PNG de ${r.number} descargado (carta horizontal, 240 ppp).`);
+      }
       const name = await fileNameFor(r, 'pdf');
       if (kind === 'pdf') {
         await downloadBlob(blob, name);
@@ -210,7 +215,7 @@ function App() {
   async function draftOutput(kind: OutputKind) {
     if (kind === 'preview') {
       const provisional = !draft.number;
-      const r = { ...draft, number: draft.number || nextNumber };
+      const r = { ...draft, number: draft.number || nextNumber || '—' };
       setPreview({ report: r, blob: null, provisional, source: 'draft' });
       try {
         const blob = await makePdf(r, true);
@@ -344,6 +349,7 @@ function App() {
             setDraft={setDraft}
             dirty={dirty}
             nextNumber={nextNumber}
+            next={next}
             saving={saving}
             onSave={() => save()}
             onOutput={draftOutput}
