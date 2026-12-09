@@ -1,0 +1,87 @@
+# Integración continua: compila y prueba cada PR. NO publica nada (la publicación estable está en pages.yml).
+# Las pruebas usan exclusivamente trabajadores y usuarios SINTÉTICOS (tests/fixtures/sinteticos).
+name: CI (compilación y pruebas)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  BASE_URL: http://localhost:4173/Planillas_Digitales_Productores_CASUR/
+  LINK: tests/fixtures/sinteticos/enlace-instancia.txt
+  PGHOST: localhost
+  PGPORT: 5432
+  PGUSER: postgres
+  PGPASSWORD: postgres
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependencias
+        run: npm ci
+      - name: Compilación (TypeScript + Vite)
+        run: npm run build
+      - name: Prueba 16 · sin datos personales ni secretos en archivos públicos
+        run: node tests/privacidad.cjs dist
+      - name: Base de datos · migración, seguridad (RLS) y concurrencia
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client poppler-utils >/dev/null
+          bash tests/sql/run.sh
+      - name: Navegador de pruebas (Playwright + Chromium)
+        run: |
+          npm i --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Enlace de instancia sintético
+        run: node scripts/instance-link.mjs tests/fixtures/sinteticos/trabajadores.json "$BASE_URL" > "$LINK"
+      - name: Servidor de vista previa
+        run: |
+          npx vite preview --port 4173 --strictPort > preview.log 2>&1 &
+          npx --yes wait-on -t 60000 "$BASE_URL"
+      - name: Regresión funcional (e2e)
+        run: node tests/e2e.cjs "$BASE_URL" "$LINK" resultados/e2e
+      - name: Pruebas V0.3.0 (remesa, arrastre, cantidades, panel, desbordamiento, PNG)
+        run: node tests/v030.cjs "$BASE_URL" "$LINK" resultados/v030
+      - name: Catálogo central y numeración atómica (Supabase simulado sobre la migración real)
+        run: node tests/central.cjs "$BASE_URL" resultados/central
+      - name: Compilaciones anteriores para migración (0.1.0 y 0.2.0)
+        run: |
+          for v in 30e5343:v010 a8936eb:v020; do
+            git worktree add "/tmp/${v#*:}" "${v%%:*}"
+            (cd "/tmp/${v#*:}" && npm ci --no-audit --no-fund >/dev/null && npx vite build >/dev/null)
+          done
+      - name: Migración 0.1.0 → actual
+        run: node tests/migracion.cjs /tmp/v010/dist dist "$LINK"
+      - name: Migración 0.2.0 → 0.3.0, respaldo y restauración
+        run: node tests/migracion-v030.cjs /tmp/v020/dist dist "$LINK" resultados/migracion
+      - name: Capturas de control visual (sintéticas)
+        if: always()
+        run: node tests/screens.cjs "$BASE_URL" "$LINK" resultados/capturas || true
+      - name: Resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-pruebas
+          path: |
+            resultados/
+            preview.log
+          retention-days: 14
