@@ -166,6 +166,8 @@ export function saveReport(report: Report, assign?: Assigner): Promise<Report> {
       });
     }
     return db.transaction('rw', db.reports, db.settings, db.deleted, async () => {
+      // Nunca se recurre al asignador local en un dispositivo con numeración central.
+      if ((await db.settings.get('numberingMode'))?.value === 'central') throw Error('Este dispositivo usa numeración central: el número lo asigna el servidor. No se asignó ningún número local.');
       const info = await nextInfo();
       if (info.exhausted || !info.number) throw Error(exhaustedMessage(info.remesa));
       let seq = info.seq;

@@ -1,6 +1,6 @@
 # Planillas Digitales Productores CASUR
 
-Aplicación web instalable (PWA) para elaborar el **Informe diario de labores manuales realizadas** (formato CS-LAG-for-009, Marzo-2023, Versión N° 00) de la zona de productores. Funciona sin conexión; los datos se guardan en IndexedDB del navegador de cada dispositivo. De forma opcional, un **catálogo central privado** (Supabase, proyecto independiente) entrega los trabajadores a usuarios autenticados y asigna los consecutivos de forma atómica entre dispositivos. No se conecta a nómina y no calcula salarios ni costos.
+Aplicación web instalable (PWA) para elaborar el **Informe diario de labores manuales realizadas** (formato CS-LAG-for-009, Marzo-2023, Versión N° 00) de la zona de productores. Funciona sin conexión; los datos se guardan en IndexedDB del navegador de cada dispositivo. Se publica únicamente en GitHub Pages. El código de un **catálogo central** (Supabase, proyecto independiente) está incluido pero **desactivado en esta versión**: la compilación publicada no contacta ningún servidor y numera de forma local. No se conecta a nómina y no calcula salarios ni costos.
 
 Versión 0.3.0.
 
@@ -16,7 +16,7 @@ npm run preview    # sirve dist/ en http://localhost:4173/Planillas_Digitales_Pr
 - `.github/workflows/pages.yml` compila y publica en GitHub Pages en cada envío a `feature/demo-v0.1.0` (publicación estable). Las rutas son relativas a la subruta del repositorio (`base` de Vite).
 - `.github/workflows/ci.yml` compila y ejecuta todas las pruebas en cada PR (abierta o actualizada). **No publica nada.**
 
-Variables de compilación opcionales (catálogo central): `VITE_SUPABASE_URL` (`https://<id>.supabase.co`) y `VITE_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`). Sin ellas, la aplicación funciona como en 0.2.0. Nunca se usa una clave secreta ni `service_role` en el cliente; la aplicación rechaza esas claves.
+**Catálogo central desactivado por defecto.** Solo se compila si se define `VITE_CENTRAL_ENABLED=1` (lo usa la CI para probar ese código en `dist-central/`, que no se publica). Sin esa variable, la biblioteca de Supabase ni siquiera se incluye en la compilación y *Configuración → Catálogo central* muestra «Desactivado en esta versión». Variables adicionales cuando se active: `VITE_SUPABASE_URL` (`https://<id>.supabase.co`) y `VITE_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`). Sin ellas, la aplicación funciona como en 0.2.0. Nunca se usa una clave secreta ni `service_role` en el cliente; la aplicación rechaza esas claves.
 
 ## Datos e inicialización
 
@@ -56,7 +56,8 @@ Formato: `{ "version": "…", "workers": [["2-000123", "NOMBRE COMPLETO", "NOMBR
 
 ## Remesas, consecutivos, PIN y eliminación
 
-- **Remesa**: talonario físico de 500 páginas. A180112 corresponde a la página 200 y A180412 a la 500: `página = página inicial + (número − número inicial)`.
+- **Remesa**: remesa física de **500 planillas entregadas por Agrícola**. A180112 corresponde a la página 200, A180113 a la 201 y A180412 a la 500: `página = página inicial + (número − número inicial)`. Disponibilidad inicial en la aplicación: **301 planillas** (A180112–A180412).
+- **Modo de numeración explícito** (`numberingMode`): *local* o *central*, visible en Configuración. Un dispositivo en modo central nunca recurre al asignador local (sin sesión, sin conexión o antes de la primera sincronización, la planilla se guarda **pendiente**, sin número). Restaurar un respaldo no devuelve un dispositivo central a modo local.
 - **Catálogos → Configuración → Control de remesa**: consecutivo y página inicial, total, último usado y su página, próximo número y página, restantes y porcentaje de uso, historial de remesas.
 - La página es **solo de control interno**: se guarda en cada planilla nueva (`page`, `remesaId`) y se muestra en el editor y en el historial, pero nunca aparece en PDF, Excel ni PNG.
 - No se asignan páginas a planillas históricas fuera de la remesa; para las que caen dentro del rango, la página se deriva al mostrarla sin modificar el registro.
@@ -66,7 +67,9 @@ Formato: `{ "version": "…", "workers": [["2-000123", "NOMBRE COMPLETO", "NOMBR
 - PIN inicial **2233**, modificable en Configuración. Se guarda solo como hash SHA-256 en el dispositivo. Se exige para eliminar planillas guardadas, reiniciar los datos, cambiar el PIN y restaurar reemplazando datos. Los borradores no lo requieren.
 - **Anular** conserva la planilla marcada como anulada. **Eliminar** la retira del historial, pero queda un registro mínimo (número y fecha de eliminación).
 
-## Catálogo central y sincronización (opcional)
+## Catálogo central y sincronización (desactivado en esta versión)
+
+> Código conservado para una fase futura. No se ha creado ningún proyecto de Supabase ni aplicado migraciones remotas. La compilación publicada no lo incluye (ver `VITE_CENTRAL_ENABLED`).
 
 ### Arquitectura
 
@@ -132,7 +135,11 @@ PDF, Excel y PNG en carta horizontal (279,4 × 215,9 mm), una página, 28 renglo
 
 ## Respaldo
 
-Configuración → Respaldo descarga un archivo JSON (sin PIN ni borrador). La restauración muestra un resumen antes de aplicar: *combinar* nunca sobrescribe; *reemplazar* pide PIN y nunca reduce el consecutivo.
+Configuración → Respaldo descarga un archivo JSON (formato 3; sin PIN ni borrador) con planillas, eliminadas, catálogos, remesas, control de consecutivos y las **planillas pendientes de número** (con su UUID). La restauración muestra un resumen antes de aplicar:
+
+- *Combinar* nunca sobrescribe; agrega pendientes nuevas por UUID sin duplicar ni reintroducir las ya numeradas.
+- *Reemplazar* pide PIN, nunca reduce el consecutivo, conserva el borrador en edición, las pendientes del dispositivo, los 13 trabajadores institucionales, el PIN y la configuración del dispositivo (modo de numeración, conciliación).
+- *Restablecer datos* (PIN) borra planillas y catálogos propios, pero conserva el borrador, las pendientes, los trabajadores institucionales, las remesas y el consecutivo: nunca reutiliza números.
 
 ## Pruebas
 
@@ -144,7 +151,9 @@ L=tests/fixtures/sinteticos/enlace-instancia.txt
 node scripts/instance-link.mjs tests/fixtures/sinteticos/trabajadores.json $B > $L
 node tests/e2e.cjs $B $L test-results            # regresión funcional
 node tests/v030.cjs $B $L test-results           # remesa, arrastre, cantidades, panel, desbordamiento, PNG
-node tests/central.cjs $B test-results           # catálogo central y numeración atómica
+node tests/integridad.cjs $B $L test-results     # respaldo, restauración, restablecer, concurrencia, modo de numeración
+VITE_CENTRAL_ENABLED=1 npx vite build --outDir dist-central && npx vite preview --outDir dist-central --port 4174 &
+node tests/central.cjs http://localhost:4174/Planillas_Digitales_Productores_CASUR/ test-results   # numeración central (código desactivado en producción)
 node tests/migracion.cjs <dist-v0.1.0> dist $L   # 0.1.0 → actual
 node tests/migracion-v030.cjs <dist-v0.2.0> dist $L test-results   # 0.2.0 → 0.3.0, respaldo y restauración
 node tests/privacidad.cjs dist                   # sin datos personales ni secretos
@@ -153,11 +162,12 @@ node tests/screens.cjs $B $L test-results/capturas
 ```
 
 - `central.cjs` intercepta las llamadas a `https://pruebalocal01.supabase.co` y las ejecuta en PostgreSQL **sobre la migración real**, con el rol `authenticated`/`anon` y los *claims* del JWT: RLS, permisos y funciones se prueban de verdad. No sustituye una prueba contra un proyecto de Supabase real.
+- La CI ejecuta cada suite aunque otra falle y publica un resumen que distingue suites **aprobadas, fallidas y no ejecutadas** (`tests/resumen.cjs`); ninguna etapa se ignora con `|| true`.
 - `privacidad.cjs` busca además los nombres reales cuando `private/trabajadores.json` existe (solo en el equipo del responsable).
 
 ## Limitaciones
 
-- Sin catálogo central configurado, los datos y el consecutivo son locales a cada dispositivo: dos dispositivos pueden asignar el mismo número. Con el catálogo central, el servidor lo impide.
+- En esta versión la numeración es **local a cada dispositivo**: dos dispositivos pueden asignar el mismo número. Debe usarse **un solo dispositivo para numerar** la remesa (o repartir rangos manualmente). El catálogo central que lo impediría está desactivado y no hay proyecto de Supabase creado.
 - Las planillas no se sincronizan entre dispositivos en esta fase (solo el registro de consecutivos).
 - Borrar los datos del navegador elimina las planillas: conviene descargar respaldos periódicos.
 - El PIN de 4 dígitos protege contra eliminaciones accidentales; no es un control de seguridad frente a alguien con acceso al dispositivo.

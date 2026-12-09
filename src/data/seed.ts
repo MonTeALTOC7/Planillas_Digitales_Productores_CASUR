@@ -71,6 +71,8 @@ export async function initialize() {
     // 5. Consecutivo por remesa (V0.3.0). La remesa inicial A180112 = página 200 de 500.
     //    El próximo número se calcula como el mayor entre la remesa y todo lo utilizado
     //    (planillas y eliminadas): nunca retrocede ni reutiliza. Las planillas históricas no se tocan.
+    // Modo de numeración explícito (local por omisión; se respeta el modo central ya adoptado).
+    if (!(await db.settings.get('numberingMode'))) await db.settings.put({ key: 'numberingMode', value: (await db.settings.get('centralNumbering'))?.value ? 'central' : 'local' });
     if (!(await db.settings.get('remesas'))) await db.settings.put({ key: 'remesas', value: [INITIAL_REMESA] });
     if (!(await db.settings.get('remesaActiva'))) await db.settings.put({ key: 'remesaActiva', value: INITIAL_REMESA.id });
     if (!(await db.settings.get('seriesPrefix'))) await db.settings.put({ key: 'seriesPrefix', value: INITIAL_REMESA.prefix });

@@ -73,7 +73,20 @@ export function SettingsPanel({ data }: { data: Data }) {
         <h3>
           <Hash size={18} /> Control de remesa y consecutivos
         </h3>
-        <p className="muted">La página física es solo de control interno: no aparece en PDF, Excel ni PNG. Las planillas anuladas y eliminadas conservan su número y su página; ningún número se reutiliza.</p>
+        <p className="muted">
+          Remesa física de <b>500 planillas</b> entregadas por <b>Agrícola</b>. La página física es solo de control interno: no aparece en PDF, Excel ni PNG. Las planillas anuladas y eliminadas conservan su número y su página; ningún número se reutiliza.
+        </p>
+        <p className="mode-line" data-testid="modo-numeracion">
+          {data.settings.numberingMode === 'central' ? (
+            <>
+              <span className="chip chip-warn">Numeración central</span> El servidor asigna el consecutivo. Este dispositivo nunca numera localmente; sin conexión las planillas quedan pendientes de número.
+            </>
+          ) : (
+            <>
+              <span className="chip chip-ok">Numeración local</span> Este dispositivo asigna el consecutivo al guardar. Use un solo dispositivo por remesa para evitar números repetidos.
+            </>
+          )}
+        </p>
         {info && <RemesaStats info={info} />}
         {info?.exhausted && (
           <div className="warn-box danger">
@@ -278,7 +291,7 @@ export function SettingsPanel({ data }: { data: Data }) {
         <h3>
           <TriangleAlert size={18} /> Restablecer todos los datos
         </h3>
-        <p className="muted">Borra catálogos y planillas de este dispositivo y vuelve a cargar los catálogos base. Los consecutivos utilizados se conservan para no reutilizarlos. Descargue antes un respaldo.</p>
+        <p className="muted">Borra las planillas guardadas y los catálogos editables de este dispositivo y vuelve a cargar los catálogos base. Se conservan: los consecutivos utilizados (no se reutilizan), las remesas, el catálogo institucional de trabajadores, el borrador en edición, las planillas pendientes de número y el PIN. Descargue antes un respaldo.</p>
         <button className="danger-ghost" onClick={() => setDanger('reset')}>
           <RotateCcw size={16} /> Restablecer datos…
         </button>
@@ -357,7 +370,7 @@ export function SettingsPanel({ data }: { data: Data }) {
           title={danger === 'reset' ? 'Restablecer todos los datos' : 'Reemplazar datos con el respaldo'}
           body={
             danger === 'reset'
-              ? 'Se borrarán catálogos y planillas de este dispositivo. Los consecutivos usados quedan registrados y no se reutilizarán. Esta acción no se puede deshacer.'
+              ? 'Se borrarán las planillas guardadas y los catálogos editables de este dispositivo. Los consecutivos usados quedan registrados y no se reutilizarán; se conservan los trabajadores institucionales, el borrador y las pendientes. Esta acción no se puede deshacer.'
               : 'Los datos actuales de este dispositivo serán sustituidos por los del respaldo. El consecutivo de este dispositivo no retrocederá.'
           }
           confirm={danger === 'reset' ? 'Restablecer' : 'Reemplazar'}
@@ -395,8 +408,14 @@ export function RemesaStats({ info }: { info: NextInfo }) {
         </dd>
         <dt>Página inicial</dt>
         <dd>{r.startPage}</dd>
-        <dt>Planillas recibidas</dt>
+        <dt>Planillas de la remesa (talonario)</dt>
         <dd>{r.totalPages}</dd>
+        <dt>Disponibilidad inicial en la aplicación</dt>
+        <dd data-testid="remesa-disponibilidad">
+          {remesaEnd(r) - r.startNumber + 1} planillas ({r.prefix}
+          {r.startNumber}–{r.prefix}
+          {remesaEnd(r)}, páginas {r.startPage}–{r.totalPages})
+        </dd>
         <dt>Último consecutivo utilizado</dt>
         <dd className="mono" data-testid="remesa-ultimo">
           {info.lastUsed ? info.lastUsed.number : '— (ninguno en esta remesa)'}
@@ -413,7 +432,7 @@ export function RemesaStats({ info }: { info: NextInfo }) {
         </dd>
         <dt>Planillas restantes</dt>
         <dd data-testid="remesa-restantes">{info.remaining}</dd>
-        <dt>Utilización</dt>
+        <dt>Utilización del talonario</dt>
         <dd data-testid="remesa-uso">{pct.toLocaleString('es-NI', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %</dd>
       </dl>
       <div className="meter remesa-meter" role="meter" aria-label="Utilización de la remesa" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
@@ -447,7 +466,7 @@ function NewRemesaDialog({ info, onClose }: { info: NextInfo; onClose: () => voi
             className="primary"
             onClick={async () => {
               try {
-                if (cloudConfig() && (await db.settings.get('centralNumbering'))?.value) {
+                if ((await db.settings.get('numberingMode'))?.value === 'central') {
                   // Modo central: la remesa se registra en el servidor (solo administradores) y se sincroniza.
                   if (getCloudState().role !== 'admin') throw Error('La numeración es central: solo un administrador con sesión iniciada puede registrar la nueva remesa.');
                   await registerRemoteRemesa({ prefix, startNumber: s, startPage: pg, totalPages: t, note });

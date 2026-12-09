@@ -12,7 +12,7 @@ import { Catalogs } from './views/Catalogs';
 import { Preview } from './views/Preview';
 import { ConfirmProvider, Field, Modal, ToastProvider, useConfirm, useMedia, useToast } from './components/ui';
 import { APP_VERSION } from './data/backup';
-import { OfflineError, onPendingAssigned, cloudAssigner, cloudConfig, initCloud, isCentral, useCloud } from './data/cloud';
+import { OfflineError, onPendingAssigned, cloudAssigner, cloudConfig, initCloud, useCloud } from './data/cloud';
 
 type Tab = 'nueva' | 'guardadas' | 'catalogos';
 const NAV: { id: Tab; label: string; short: string; icon: React.ReactNode }[] = [
@@ -169,7 +169,7 @@ function App() {
     setBaseline('');
   }
   /** Modo central: el dispositivo ya se sincronizó con el servidor, que es quien asigna los números. */
-  const centralMode = !!cloudConfig() && !!data.settings.centralNumbering;
+  const centralMode = data.settings.numberingMode === 'central';
   async function newReport() {
     if (dirty && !(await confirm({ title: 'Iniciar una nueva planilla', body: <p>La planilla actual tiene cambios sin guardar. Si continúa, se descartarán.</p>, confirm: 'Descartar e iniciar', tone: 'danger' }))) return;
     await resetDraft();
@@ -214,7 +214,6 @@ function App() {
       }
       if (isNew && centralMode) {
         try {
-          if (!isCentral()) throw new OfflineError('Sin sesión');
           await db.pending.put({ ...report, number: undefined, id: undefined, uuid: report.uuid!, savedAt: Date.now() } as any);
           report = await saveReport(report, cloudAssigner);
         } catch (e) {
@@ -223,7 +222,7 @@ function App() {
             throw e;
           }
           await db.pending.put({ ...report, number: undefined, id: undefined, uuid: report.uuid!, savedAt: Date.now() } as any);
-          toast(`Planilla guardada en este dispositivo SIN número oficial (${cloud.status === 'signed-in' ? 'sin conexión' : 'sin sesión'}). Recibirá su consecutivo del servidor al reconectar. Queda en Planillas guardadas → Pendientes.`, { kind: 'warn', ttl: 9000 });
+          toast(`Planilla guardada en este dispositivo SIN número oficial. ${e.message} Recibirá su consecutivo del servidor cuando sea posible; queda en Planillas guardadas → Pendientes.`, { kind: 'warn', ttl: 9000 });
           setDraftState({ ...report, number: '' });
           setBaseline(snapshot(report));
           await db.settings.put({ key: 'draft', value: { draft: { ...report, number: '' }, baseline: snapshot(report) } });

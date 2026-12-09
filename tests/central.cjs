@@ -314,6 +314,58 @@ async function fresh(p) {
   await A.p.waitForSelector('.chip-ok:has-text("Guardada")');
   ok('5. Tras anular, el siguiente es A180116 (no reutiliza)', (await A.p.locator('.doc-number').first().innerText()) === 'A180116');
 
+  /* ---- Hallazgos del cierre técnico: primera sincronización y conflictos ---- */
+  const put = (p, fn) => p.evaluate(fn => new Promise(res => { const q = indexedDB.open('casur-planillas-v1'); q.onsuccess = () => { const d = q.result; const t = d.transaction([...d.objectStoreNames], 'readwrite'); new Function('t', fn)(t); t.oncomplete = () => (d.close(), res()); }; }), fn);
+  const setting = async (p, k) => (await idb(p, 'settings', 'all')).find(x => x.key === k)?.value;
+  const L = { uid: 'x1', worker: { code: '2-090101', shortCode: '90101', name: 'ANA ALFA', fullName: 'ANA ALFA' }, farm: '993', lot: '37', labor: 'GCO', sap: '21076', activity: 'Riego', unit: 'HA', quantity: '1.00' };
+  const rep = (n, uuid) => ({ number: n, ...(uuid ? { uuid } : {}), date: '2026-12-01', author: 'Carlos Tijerino', authorCode: '6137', lines: [L], status: 'vigente', createdAt: 1, updatedAt: 1 });
+
+  // C: dispositivo configurado que AÚN NO completó la primera sincronización.
+  const C = await device(b, 'C');
+  await C.p.goto(BASE);
+  await C.p.waitForSelector('.sheet-header');
+  await put(C.p, `t.objectStore('reports').add(${JSON.stringify(rep('A180200'))}); t.objectStore('deleted').put({ number: 'A180201', date: '2026-12-01', author: 'Carlos Tijerino', authorCode: '6137', lines: 1, deletedAt: 1 }); t.objectStore('workers').put({ code: '2-090101', shortCode: '90101', fullName: 'ANA ALFA', name: 'ANA ALFA', active: true, source: 'user' });`);
+  await C.p.reload();
+  await C.p.waitForSelector('.worker');
+  ok('C1. Configurado y sin sincronizar: modo central explícito, sin número local en el encabezado', (await setting(C.p, 'numberingMode')) === 'central' && (await C.p.locator('.doc-number').first().innerText()) === 'Por asignar');
+  await addLine(C.p, 0);
+  await C.p.getByRole('button', { name: /^Guardar$/ }).click();
+  await C.p.waitForSelector('.toast:has-text("SIN número oficial")');
+  ok('C1. Antes de la primera sincronización se guarda PENDIENTE (nunca asignador local)', (await idb(C.p, 'pending')) === 1 && (await idb(C.p, 'reports')) === 1);
+  await login(C.p, 'digitador@prueba.test');
+  await C.p.waitForFunction(() => document.querySelector('[data-testid=central-count]')?.textContent === '13');
+  await C.p.waitForTimeout(1500);
+  ok('C2. Conciliación registra A180200 (sin uuid) y A180201 (eliminada) en el servidor', q1("select string_agg(numero || ':' || estado, ',' order by numero) from public.consecutivos where numero in ('A180200','A180201')") === 'A180200:asignado,A180201:eliminado');
+  const cRep = (await idb(C.p, 'reports', 'all')).find(r => r.number !== 'A180200');
+  ok('C2. La pendiente recibe el siguiente libre tras lo conciliado (A180202), sin retroceder', cRep?.number === 'A180202' && (await idb(C.p, 'pending')) === 0, cRep?.number);
+  ok('C2. La planilla histórica A180200 no se modificó (sin uuid ni página agregados)', (await idb(C.p, 'reports', 'all')).some(r => r.number === 'A180200' && r.uuid === undefined && r.page === undefined));
+  // Reintento de conciliación: identificadores estables, sin conflictos falsos
+  await put(C.p, `const s = t.objectStore('settings'); const g = s.getAll(); g.onsuccess = () => g.result.filter(x => x.key.startsWith('cloudReconciled:')).forEach(x => s.delete(x.key));`);
+  await C.p.getByTestId('catalogo-central').getByRole('button', { name: /Sincronizar ahora/ }).click();
+  await C.p.waitForTimeout(2000);
+  ok('C3. Reintentar la conciliación no genera conflictos falsos (UUID estable por número)', !(await setting(C.p, 'cloudConflicts')) && (await idb(C.p, 'settings', 'all')).some(x => x.key.startsWith('cloudReconciled:')));
+
+  // D: dispositivo con un número local que en el servidor pertenece a otra planilla.
+  const D = await device(b, 'D');
+  await D.p.goto(BASE);
+  await D.p.waitForSelector('.sheet-header');
+  await put(D.p, `t.objectStore('reports').add(${JSON.stringify(rep('A180113', '00000000-0000-4000-8000-0000000000dd'))}); t.objectStore('workers').put({ code: '2-090101', shortCode: '90101', fullName: 'ANA ALFA', name: 'ANA ALFA', active: true, source: 'user' });`);
+  await D.p.reload();
+  await D.p.waitForSelector('.sheet-header');
+  await login(D.p, 'digitador@prueba.test');
+  await D.p.getByTestId('conflictos').waitFor({ timeout: 10000 }).catch(() => {});
+  const conf = await setting(D.p, 'cloudConflicts');
+  ok('C4. Conflicto identificado (A180113) y visible para revisión', Array.isArray(conf) && conf.some(c => c.numero === 'A180113') && (await D.p.getByTestId('conflictos').count()) === 1);
+  ok('C4. El conflicto NO se da por resuelto (sin marca de conciliación)', !(await idb(D.p, 'settings', 'all')).some(x => x.key.startsWith('cloudReconciled:')));
+  ok('C4. Ningún número histórico se modificó', (await idb(D.p, 'reports', 'all')).map(r => r.number).join(',') === 'A180113');
+  const before = q1('select count(*) from public.consecutivos');
+  await fresh(D.p);
+  await addLine(D.p, 0);
+  await D.p.getByRole('button', { name: /^Guardar$/ }).click();
+  await D.p.waitForSelector('.toast:has-text("conflicto")');
+  ok('C5. Con conflictos se bloquean nuevas asignaciones oficiales: queda pendiente', (await idb(D.p, 'pending')) === 1 && q1('select count(*) from public.consecutivos') === before);
+  await D.p.screenshot({ path: path.join(OUT, 'central-conflicto.png') });
+
   // Seguridad del cliente
   ok('Seguridad: el cliente solo envió la clave publicable', [...log.keys].every(k => k === KEY) && !log.secretSeen, [...log.keys].join(','));
   ok('Seguridad: unicidad en servidor', q1('select count(*) = count(distinct numero) and count(distinct planilla_uid) = count(*) from public.consecutivos') === 't');

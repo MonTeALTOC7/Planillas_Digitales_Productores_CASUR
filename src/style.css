@@ -407,7 +407,7 @@ td .badge-warn { margin-left: 8px; }
 .cat-tabs button { justify-content: flex-start; height: 42px; border: 0; background: transparent; color: var(--ink-2); gap: 10px; border-radius: 8px; }
 .cat-tabs button span { flex: 1; text-align: left; }
 .cat-tabs button em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--muted); background: #eef2f1; padding: 1px 8px; border-radius: 999px; }
-.cat-tabs button:hover:not(:disabled) { background: var(--petrol-50); }
+.cat-tabs button:not(.on):hover:not(:disabled) { background: var(--petrol-50); }
 .cat-tabs button.on { background: var(--petrol-800); color: #fff; }
 .cat-tabs button.on em { background: rgba(255, 255, 255, 0.16); color: #fff; }
 .cat-tabs button:last-child { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
@@ -764,3 +764,5 @@ body.resizing * { cursor: col-resize !important; }
 .status-pill.cloud.pend { background: var(--amber-50); color: #7c4a03; }
 button.status-pill { border: 0; height: 28px; cursor: pointer; }
 @media (max-width: 900px) { .status-pill.cloud { font-size: 0; padding: 0 8px; gap: 0; } }
+.mode-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin: 4px 0 10px; }
+.conflict-list { margin: 8px 0; padding-left: 18px; font-size: 13px; }

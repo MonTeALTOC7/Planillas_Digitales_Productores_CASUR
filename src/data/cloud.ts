@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { useSyncExternalStore } from 'react';
-import { db, shortCodeOf, type Report, type Worker } from './db';
+import { db, getNumberingMode, shortCodeOf, type Report, type Worker } from './db';
 import { mergeRemesas, parseNumber, saveReport, type Assigner, type Remesa } from './numbering';
 
 /**
@@ -27,6 +27,7 @@ export type CloudState = {
   lastSync?: number;
   lastError?: string;
   remoteWorkers?: number;
+  conflicts?: number;
 };
 
 const CONFIG_KEY = 'casur.cloud.config.v1';
@@ -49,7 +50,14 @@ export function checkPublicKey(key: string): string | null {
   return 'La clave no tiene el formato de una clave publicable de Supabase (sb_publishable_…).';
 }
 
+/**
+ * Interruptor de compilación. La sincronización central está DESACTIVADA en la versión 0.3.0:
+ * solo se habilita compilando con VITE_CENTRAL_ENABLED=1 (pruebas y fase posterior).
+ */
+export const CENTRAL_ENABLED = import.meta.env.VITE_CENTRAL_ENABLED === '1';
+
 export function cloudConfig(): { url: string; key: string; source: 'build' | 'dispositivo' } | null {
+  if (!CENTRAL_ENABLED) return null;
   const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
   const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
   if (url && key && PROJECT_URL_RE.test(url) && !checkPublicKey(key)) return { url: url.replace(/\/$/, ''), key, source: 'build' };
@@ -82,6 +90,8 @@ let client: Promise<SupabaseClient> | null = null;
 async function sb() {
   const cfg = cloudConfig();
   if (!cfg) throw Error('El catálogo central no está configurado.');
+  // Con el interruptor apagado, la biblioteca ni siquiera se incluye en la compilación.
+  if (import.meta.env.VITE_CENTRAL_ENABLED !== '1') throw Error('Sincronización central desactivada en esta versión.');
   client ??= import('@supabase/supabase-js').then(({ createClient }) =>
     createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: AUTH_KEY } }),
   );
@@ -98,7 +108,22 @@ const friendly = (e: any): string => {
   if (/Failed to fetch|NetworkError|network|fetch failed|Load failed/i.test(m)) return 'Sin conexión con el servidor.';
   return m || 'Error desconocido del servidor.';
 };
+/** La planilla no puede recibir número oficial ahora: se guarda como pendiente (nunca se numera localmente). */
 export class OfflineError extends Error {}
+/** Conflictos de conciliación sin resolver: bloquean nuevas asignaciones oficiales. */
+export class ConflictError extends OfflineError {}
+export type Conflict = { numero: string; motivo: string };
+async function conflicts(): Promise<Conflict[]> {
+  return ((await db.settings.get('cloudConflicts'))?.value as Conflict[]) || [];
+}
+const reconciledKey = () => `cloudReconciled:${cloudConfig()?.url}`;
+/** El servidor puede asignar números solo tras conciliar este dispositivo sin conflictos. */
+async function assignBlocker(): Promise<OfflineError | null> {
+  const c = await conflicts();
+  if (c.length) return new ConflictError(`Hay ${c.length} conflicto(s) de consecutivos pendientes de revisión administrativa (${c.slice(0, 3).map(x => x.numero).join(', ')}${c.length > 3 ? '…' : ''}). No se asignan números oficiales hasta resolverlos.`);
+  if (!(await db.settings.get(reconciledKey()))?.value) return new OfflineError('Este dispositivo aún no completó su primera sincronización con el servidor.');
+  return null;
+}
 const isNetwork = (e: any) => /Failed to fetch|NetworkError|network|fetch failed|Load failed|Sin conexión/i.test(String(e?.message || e));
 
 /* ---------------- Sesión ---------------- */
@@ -106,6 +131,8 @@ let started = false;
 export async function initCloud() {
   if (started || !cloudConfig()) return;
   started = true;
+  // Instalación configurada para numeración central: desde ahora nunca se numera localmente.
+  if ((await getNumberingMode()) !== 'central') await db.settings.put({ key: 'numberingMode', value: 'central' });
   try {
     const c = await sb();
     // Devolución síncrona (recomendación vigente de auth-js): el trabajo asíncrono se programa aparte.
@@ -246,27 +273,55 @@ async function syncRemesas(c: SupabaseClient) {
   }
 }
 
-/** Primera conexión del dispositivo: registra en el servidor los números usados localmente. */
+/** UUID estable por dispositivo y número, para planillas antiguas sin uuid y eliminadas (reintentos idempotentes). */
+async function stableUuid(number: string) {
+  let dev = (await db.settings.get('deviceId'))?.value as string | undefined;
+  if (!dev) await db.settings.put({ key: 'deviceId', value: (dev = crypto.randomUUID()) });
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${dev}|${number}`))).slice(0, 16);
+  h[6] = (h[6] & 0x0f) | 0x50;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = [...h].map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
+/**
+ * Conciliación del dispositivo: registra en el servidor los números usados localmente.
+ * Si hay conflictos se identifican y se guardan, NO se dan por resueltos, no se modifica ninguna
+ * planilla y se bloquean nuevas asignaciones oficiales hasta la revisión administrativa.
+ */
 async function reconcileLocalNumbers(c: SupabaseClient) {
-  const key = `cloudReconciled:${cloudConfig()?.url}`;
-  if ((await db.settings.get(key))?.value) return;
-  const items: { numero: string; planilla_uid?: string; estado?: string; dispositivo: string }[] = [];
+  if ((await db.settings.get(reconciledKey()))?.value) return;
+  const items: { numero: string; planilla_uid: string; estado: string; dispositivo: string }[] = [];
   const dev = deviceLabel();
-  await db.reports.each(r => void items.push({ numero: r.number, planilla_uid: r.uuid, estado: r.status === 'anulada' ? 'anulado' : 'asignado', dispositivo: dev }));
-  await db.deleted.each(d => void items.push({ numero: d.number, estado: 'eliminado', dispositivo: dev }));
-  const mine = items.filter(i => parseNumber(i.numero));
-  if (mine.length) {
-    const { data, error } = await c.rpc('registrar_consecutivos_locales', { p_items: mine });
+  for (const r of await db.reports.toArray()) if (parseNumber(r.number)) items.push({ numero: r.number, planilla_uid: r.uuid || (await stableUuid(r.number)), estado: r.status === 'anulada' ? 'anulado' : 'asignado', dispositivo: dev });
+  for (const d of await db.deleted.toArray()) if (parseNumber(d.number)) items.push({ numero: d.number, planilla_uid: await stableUuid(d.number), estado: 'eliminado', dispositivo: dev });
+  let found: Conflict[] = [];
+  if (items.length) {
+    const { data, error } = await c.rpc('registrar_consecutivos_locales', { p_items: items });
     if (error) throw error;
     await db.settings.put({ key: 'cloudReconcile', value: { at: Date.now(), ...(data as object) } });
+    found = ((data as { conflictos?: Conflict[] })?.conflictos || []).filter(x => x?.numero);
   }
-  await db.settings.put({ key, value: Date.now() });
-  await db.settings.put({ key: 'centralNumbering', value: true });
+  if (found.length) {
+    await db.settings.put({ key: 'cloudConflicts', value: found });
+    set({ conflicts: found.length });
+    return; // sin marca de conciliación: se reintenta en la próxima sincronización
+  }
+  await db.settings.delete('cloudConflicts');
+  set({ conflicts: 0 });
+  await db.settings.put({ key: reconciledKey(), value: Date.now() });
+}
+
+/** Revisión administrativa: vuelve a conciliar tras corregir el registro en el servidor. */
+export async function retryReconcile() {
+  await db.settings.delete(reconciledKey());
+  await syncAll();
+  return conflicts();
 }
 
 /** Cambios de estado (anular/eliminar) pendientes de enviar. */
 export async function queueMark(number: string, estado: 'anulado' | 'eliminado') {
-  if (!(await db.settings.get('centralNumbering'))?.value) return;
+  if ((await getNumberingMode()) !== 'central') return;
   const q = ((await db.settings.get('cloudQueue'))?.value as { numero: string; estado: string }[]) || [];
   await db.settings.put({ key: 'cloudQueue', value: [...q, { numero: number, estado }] });
   void syncAll();
@@ -293,7 +348,10 @@ export function deviceLabel() {
 /** Asignador central: el servidor entrega número y página. Reintentar con el mismo uuid devuelve el mismo número. */
 export const cloudAssigner: Assigner = async (report: Report) => {
   if (!report.uuid) throw Error('La planilla no tiene identificador.');
+  if (!isCentral()) throw new OfflineError('Sin sesión iniciada en el catálogo central.');
   if (!navigator.onLine) throw new OfflineError('Sin conexión con el servidor.');
+  const blocked = await assignBlocker();
+  if (blocked) throw blocked;
   const c = await sb();
   let res;
   try {
@@ -332,7 +390,7 @@ export async function publishLocalCatalog() {
 /** Asigna número oficial, en orden de guardado, a las planillas que quedaron pendientes sin conexión. */
 export async function assignPending(): Promise<{ assigned: string[]; failed?: string }> {
   const assigned: string[] = [];
-  if (!isCentral() || !navigator.onLine) return { assigned };
+  if (!isCentral() || !navigator.onLine || (await assignBlocker())) return { assigned };
   const list = await db.pending.orderBy('savedAt').toArray();
   for (const p of list) {
     try {
@@ -340,7 +398,7 @@ export async function assignPending(): Promise<{ assigned: string[]; failed?: st
       const r = await saveReport({ ...rest, number: '' } as Report, cloudAssigner);
       assigned.push(r.number);
     } catch (e) {
-      const msg = e instanceof OfflineError ? 'Sin conexión con el servidor.' : friendly(e);
+      const msg = e instanceof OfflineError ? e.message : friendly(e);
       await db.pending.update(p.uuid, { lastError: msg });
       if (assigned.length) notifyAssigned(assigned);
       return { assigned, failed: msg };

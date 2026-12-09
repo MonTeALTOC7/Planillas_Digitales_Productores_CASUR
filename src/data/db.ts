@@ -135,3 +135,16 @@ export const sameLine = (a: Line, b: Line) =>
   a.unit === b.unit &&
   a.activity.trim() === b.activity.trim() &&
   Number(a.quantity) === Number(b.quantity);
+
+/* ---------- Modo de numeración (explícito y persistente) ----------
+ * 'local': el dispositivo asigna el consecutivo (versión actual).
+ * 'central': el servidor asigna el consecutivo; el dispositivo NUNCA recurre al asignador local
+ * (sin sesión, sin conexión o con conflictos, la planilla queda pendiente de número).
+ * El paso de local a central es explícito y no se revierte automáticamente (ni por restauración). */
+export type NumberingMode = 'local' | 'central';
+export const getNumberingMode = async (): Promise<NumberingMode> => ((await db.settings.get('numberingMode'))?.value === 'central' ? 'central' : 'local');
+export const stickyMode = (...m: unknown[]): NumberingMode => (m.includes('central') ? 'central' : 'local');
+
+/** Ajustes propios del dispositivo: un respaldo no los sobrescribe ni una restauración los borra. */
+const DEVICE_KEYS = new Set(['pinHash', 'draft', 'numberingMode', 'deviceId', 'cloudConflicts', 'cloudQueue', 'cloudReconcile', 'cloudLastSync', 'cloudCatalog', 'centralNumbering']);
+export const isDeviceSetting = (k: string) => DEVICE_KEYS.has(k) || k.startsWith('cloudReconciled:');

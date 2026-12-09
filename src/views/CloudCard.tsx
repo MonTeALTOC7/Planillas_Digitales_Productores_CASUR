@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Cloud, CloudOff, LogIn, LogOut, RefreshCw, Upload, Settings2 } from 'lucide-react';
 import type { Data } from '../data/store';
 import { Field, useConfirm, useToast } from '../components/ui';
-import { clearDeviceConfig, cloudConfig, getCloudState, publishLocalCatalog, saveDeviceConfig, signIn, signOut, syncAll, useCloud } from '../data/cloud';
+import { CENTRAL_ENABLED, clearDeviceConfig, cloudConfig, getCloudState, publishLocalCatalog, retryReconcile, type Conflict, saveDeviceConfig, signIn, signOut, syncAll, useCloud } from '../data/cloud';
 
 /** Catálogo central privado: inicio de sesión, sincronización y estado. Nunca muestra nombres de trabajadores. */
 export function CloudCard({ data }: { data: Data }) {
@@ -18,6 +18,22 @@ export function CloudCard({ data }: { data: Data }) {
   const [key, setKey] = useState('');
   const cat = data.settings.cloudCatalog as { at: number; count: number } | undefined;
   const queue = ((data.settings.cloudQueue as unknown[]) || []).length;
+  const conflicts = (data.settings.cloudConflicts as Conflict[] | undefined) || [];
+
+  if (!CENTRAL_ENABLED)
+    return (
+      <section className="card set-card cloud-card" data-testid="catalogo-central">
+        <h3>
+          <CloudOff size={18} /> Catálogo central y sincronización
+        </h3>
+        <p>
+          <span className="chip chip-muted">Desactivado en esta versión</span>
+        </p>
+        <p className="muted">
+          La aplicación trabaja de forma local: los trabajadores, las planillas y el consecutivo se guardan en este dispositivo y funcionan sin conexión. El catálogo central se activará en una fase posterior; el código está preparado, pero esta compilación no se conecta a ningún servidor.
+        </p>
+      </section>
+    );
 
   async function doLogin() {
     if (!email.trim() || !pass) return toast('Escriba el correo y la contraseña.', { kind: 'error' });
@@ -54,7 +70,8 @@ export function CloudCard({ data }: { data: Data }) {
                 <input value={key} onChange={e => setKey(e.target.value)} placeholder="sb_publishable_…" autoComplete="off" spellCheck={false} />
               </Field>
               <button
-                onClick={() => {
+                onClick={async () => {
+                  if (!(await confirm({ title: 'Activar numeración central', body: <p>Desde ahora el número de planilla lo asignará el servidor y este dispositivo no volverá a numerar localmente. Sin conexión, las planillas quedarán pendientes de número.</p>, confirm: 'Activar' }))) return;
                   try {
                     saveDeviceConfig(url, key);
                   } catch (e) {
@@ -80,6 +97,29 @@ export function CloudCard({ data }: { data: Data }) {
             {queue > 0 && ` ${queue} cambios de estado pendientes de enviar.`}
           </p>
           {cloud.lastError && <p className="err">{cloud.lastError}</p>}
+          {conflicts.length > 0 && (
+            <div className="warn-box danger column" data-testid="conflictos">
+              <b>Conflictos de consecutivos ({conflicts.length}): no se asignan números oficiales hasta resolverlos.</b>
+              <ul className="conflict-list">
+                {conflicts.slice(0, 20).map(c => (
+                  <li key={c.numero}>
+                    <span className="mono">{c.numero}</span> — {c.motivo}
+                  </li>
+                ))}
+              </ul>
+              <span>Las planillas de este dispositivo no se modificaron. Un administrador debe revisar el registro en el servidor y luego reintentar la conciliación.</span>
+              {cloud.role === 'admin' && (
+                <button
+                  onClick={async () => {
+                    const left = await retryReconcile();
+                    toast(left.length ? `Persisten ${left.length} conflicto(s).` : 'Conciliación completa: sin conflictos.', { kind: left.length ? 'error' : 'ok' });
+                  }}
+                >
+                  <RefreshCw size={16} /> Reintentar conciliación
+                </button>
+              )}
+            </div>
+          )}
           <div className="cloud-actions">
             <button disabled={cloud.syncing || !navigator.onLine} onClick={() => syncAll().then(() => (getErr() ? toast(getErr()!, { kind: 'error' }) : toast('Sincronización completa.')))}>
               <RefreshCw size={16} className={cloud.syncing ? 'spin' : ''} /> {cloud.syncing ? 'Sincronizando…' : 'Sincronizar ahora'}

@@ -280,6 +280,7 @@ async function options(p, label, text) {
   fs.writeFileSync(path.join(OUT, 'resultados-escritorio.json'), JSON.stringify(results, null, 1));
   console.log(`\n${results.filter(r => r.pass).length}/${results.length} pruebas superadas`);
   await b.close();
+  process.exit(results.some(r => !r.pass) ? 1 : 0);
 })().catch(async e => {
   console.error('ERROR', e);
   process.exit(1);
