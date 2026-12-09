@@ -1,0 +1,763 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown, ArrowUp, Ban, Check, ClipboardList, Copy, Ellipsis, Eraser, Eye, FileDown, FileSpreadsheet, FilePlus2, Pencil, Plus, Printer, RotateCcw,
+  Save, Search, Share2, Trash2, TriangleAlert, Undo2, UserRound, Users, X,
+} from 'lucide-react';
+import { dateLabel, lineWorkerCode, norm, sameLine, serviceKey, uid, type Line, type Report, type Worker } from '../data/db';
+import { farmOptions, laborOptions, lotOptions, responsibleOptions, serviceOptions, isLotInactive, type Data } from '../data/store';
+import { Combo } from '../components/Combo';
+import { Field, Menu, Modal, useConfirm, useMedia, useToast } from '../components/ui';
+import { db } from '../data/db';
+
+export const MAX_LINES = 28;
+type Capture = { farm: string; lot: string; labor: string; service: string; activity: string; quantity: string };
+const CAPTURE_KEY = 'casur.capture.v2';
+
+export type OutputKind = 'preview' | 'pdf' | 'xlsx' | 'print' | 'share';
+type Props = {
+  data: Data;
+  draft: Report;
+  setDraft: (r: Report | ((r: Report) => Report)) => void;
+  dirty: boolean;
+  nextNumber: string;
+  saving: boolean;
+  onSave: () => Promise<Report | null>;
+  onOutput: (k: OutputKind) => void;
+  onNew: () => void;
+  onAddResponsible: () => void;
+};
+
+export const cleanQty = (v: string) => v.replace(',', '.').replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1');
+
+export function Editor(p: Props) {
+  const { data, draft, setDraft } = p;
+  const toast = useToast();
+  const confirm = useConfirm();
+  const mobile = useMedia('(max-width: 900px)');
+  const [pane, setPane] = useState<'captura' | 'planilla'>('captura');
+  const readOnly = draft.status === 'anulada';
+
+  /* ---- Captura ---- */
+  const [selected, setSelected] = useState<string[]>([]);
+  const [query, setQuery] = useState('');
+  const [cap, setCap] = useState<Capture>(() => {
+    try {
+      return { farm: '', lot: '', labor: '', service: '', activity: '', quantity: '', ...JSON.parse(localStorage.getItem(CAPTURE_KEY) || '{}') };
+    } catch {
+      return { farm: '', lot: '', labor: '', service: '', activity: '', quantity: '' };
+    }
+  });
+  useEffect(() => localStorage.setItem(CAPTURE_KEY, JSON.stringify(cap)), [cap]);
+  // Valores predeterminados al estar listos los catálogos
+  useEffect(() => {
+    if (!data.ready) return;
+    setCap(c => {
+      const farm = data.farms.find(f => f.code === c.farm) ? c.farm : data.settings.defaultFarm || '993';
+      const f = data.farms.find(x => x.code === farm);
+      const lot = f?.lots.includes(c.lot) ? c.lot : '';
+      const svc = data.services.find(s => serviceKey(s) === c.service);
+      return { ...c, farm, lot, service: svc ? c.service : '', labor: data.services.some(s => s.labor === c.labor) ? c.labor : '' };
+    });
+  }, [data.ready, data.farms.length, data.services.length]);
+
+  const activeWorkers = data.workers.filter(w => w.active);
+  const shownWorkers = activeWorkers.filter(w => norm(`${w.code} ${w.shortCode} ${w.name} ${w.fullName}`).includes(norm(query.trim())));
+  const farm = data.farms.find(f => f.code === cap.farm);
+  const service = data.services.find(s => serviceKey(s) === cap.service);
+  const counts = useMemo(() => {
+    const m = new Map<string, number>();
+    draft.lines.forEach(l => m.set(l.worker.code, (m.get(l.worker.code) || 0) + 1));
+    return m;
+  }, [draft.lines]);
+  const fo = useMemo(() => farmOptions(data.farms), [data.farms]);
+  const lo = useMemo(() => lotOptions(farm), [farm]);
+  const lab = useMemo(() => laborOptions(data.services), [data.services]);
+  const so = useMemo(() => serviceOptions(data.services, cap.labor), [data.services, cap.labor]);
+  const ro = useMemo(() => responsibleOptions(data.responsibles, draft.authorCode), [data.responsibles, draft.authorCode]);
+
+  function chooseFarm(code: string) {
+    setCap(c => {
+      const f = data.farms.find(x => x.code === code);
+      return { ...c, farm: code, lot: f?.lots.includes(c.lot) ? c.lot : '' };
+    });
+  }
+  function chooseLabor(code: string) {
+    setCap(c => {
+      if (code === c.labor) return c;
+      const current = data.services.find(x => serviceKey(x) === c.service);
+      if (current && current.labor === code) return { ...c, labor: code };
+      const own = data.services.filter(x => x.labor === code && x.active !== false);
+      // Una labor con un único servicio lo selecciona automáticamente.
+      if (own.length === 1) return { ...c, labor: code, service: serviceKey(own[0]), activity: own[0].name };
+      return { ...c, labor: code, service: '', activity: '' };
+    });
+  }
+  function chooseService(key: string) {
+    const s = data.services.find(x => serviceKey(x) === key);
+    setCap(c => {
+      if (!s) return { ...c, service: '', activity: c.service ? '' : c.activity };
+      if (key === c.service) return c;
+      // Nuevo servicio: se propone su nombre oficial; luego puede editarse libremente.
+      return { ...c, labor: s.labor, service: key, activity: s.name };
+    });
+  }
+
+  function add() {
+    if (readOnly) return;
+    const problems: string[] = [];
+    if (!selected.length) problems.push('seleccione al menos un trabajador');
+    if (!farm) problems.push('elija la hacienda');
+    if (!cap.lot) problems.push('elija la suerte');
+    if (!service) problems.push('elija el servicio SAP');
+    if (!cap.activity.trim()) problems.push('escriba el nombre de la actividad');
+    if (cap.quantity === '' || !Number.isFinite(Number(cap.quantity)) || Number(cap.quantity) < 0) problems.push('digite una cantidad válida');
+    if (problems.length) {
+      toast(`Para agregar: ${problems.join(', ')}.`, { kind: 'error' });
+      return;
+    }
+    const free = MAX_LINES - draft.lines.length;
+    if (selected.length > free) {
+      toast(free ? `Solo quedan ${free} renglones disponibles de ${MAX_LINES}. Reduzca la selección o cree otra planilla.` : `La planilla ya tiene ${MAX_LINES} renglones. Cree otra planilla.`, { kind: 'error' });
+      return;
+    }
+    const chosen = selected.map(code => data.workers.find(w => w.code === code)).filter(Boolean) as Worker[];
+    const lines: Line[] = chosen.map(w => ({
+      uid: uid(),
+      worker: { code: w.code, shortCode: w.shortCode, name: w.name, fullName: w.fullName },
+      farm: cap.farm,
+      lot: cap.lot,
+      labor: service!.labor,
+      sap: service!.sap,
+      unit: service!.unit,
+      activity: cap.activity.trim(),
+      quantity: Number(cap.quantity).toFixed(Math.max(2, (cap.quantity.split('.')[1] || '').length)),
+    }));
+    const dupes = lines.filter(l => draft.lines.some(x => sameLine(x, l))).length;
+    setDraft(r => ({ ...r, lines: [...r.lines, ...lines] }));
+    setSelected([]);
+    toast(`${lines.length} ${lines.length === 1 ? 'registro agregado' : 'registros agregados'}${dupes ? ` · ${dupes} idéntico${dupes > 1 ? 's' : ''} a renglones existentes` : ''}.`, {
+      kind: dupes ? 'warn' : 'ok',
+      action: mobile ? { label: 'Ver planilla', run: () => setPane('planilla') } : undefined,
+    });
+  }
+
+  /* ---- Renglones ---- */
+  const [rowSel, setRowSel] = useState<string[]>([]);
+  const [history, setHistory] = useState<Line[][]>([]);
+  const [editing, setEditing] = useState<number | null>(null);
+  // El aviso «Deshacer» debe usar el historial más reciente.
+  const undoRef = useRef<() => void>(() => undefined);
+  const keyed = useMemo(() => draft.lines.map(l => (l.uid ? l : { ...l, uid: uid() })), [draft.lines]);
+  useEffect(() => {
+    if (draft.lines.some(l => !l.uid)) setDraft(r => ({ ...r, lines: r.lines.map(l => (l.uid ? l : { ...l, uid: uid() })) }));
+  }, [draft.lines]);
+  useEffect(() => setRowSel(s => s.filter(u => draft.lines.some(l => l.uid === u))), [draft.lines]);
+  useEffect(() => {
+    setHistory([]);
+    setRowSel([]);
+  }, [draft.id, draft.number]);
+
+  const dupIdx = useMemo(() => new Set(keyed.map((l, i) => (keyed.some((x, j) => j < i && sameLine(x, l)) ? i : -1)).filter(i => i >= 0)), [keyed]);
+
+  const commit = (lines: Line[], undoable = false) => {
+    if (undoable) setHistory(h => [...h.slice(-19), draft.lines]);
+    setDraft(r => ({ ...r, lines }));
+  };
+  const undo = () => {
+    const prev = history[history.length - 1];
+    if (!prev) return;
+    setHistory(h => h.slice(0, -1));
+    setDraft(r => ({ ...r, lines: prev }));
+    toast('Se restableció el cambio anterior.', { kind: 'info' });
+  };
+  undoRef.current = undo;
+  const updateLine = (i: number, patch: Partial<Line>) => commit(draft.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const move = (i: number, d: number) => {
+    const lines = [...draft.lines];
+    if (i + d < 0 || i + d >= lines.length) return;
+    [lines[i], lines[i + d]] = [lines[i + d], lines[i]];
+    commit(lines);
+  };
+  const duplicate = (i: number) => {
+    if (draft.lines.length >= MAX_LINES) return toast(`Máximo ${MAX_LINES} renglones por planilla.`, { kind: 'error' });
+    const lines = [...draft.lines];
+    lines.splice(i + 1, 0, { ...structuredClone(lines[i]), uid: uid() });
+    commit(lines, true);
+    toast(`Renglón ${i + 1} duplicado como renglón ${i + 2}. Edítelo según necesite.`, { kind: 'info' });
+  };
+  const removeRows = (uids: string[], label: string) => {
+    commit(draft.lines.filter(l => !uids.includes(l.uid!)), true);
+    toast(label, { kind: 'info', action: { label: 'Deshacer', run: () => undoRef.current() } });
+  };
+
+  async function clearAll() {
+    if (!draft.lines.length) return;
+    if (!(await confirm({ title: 'Eliminar todos los renglones', body: <p>Se quitarán los {draft.lines.length} renglones de esta planilla en edición. Los trabajadores permanecen en el catálogo y las demás planillas no se modifican. Podrá deshacer la acción mientras siga editando.</p>, confirm: 'Eliminar renglones', tone: 'danger' })))
+      return;
+    commit([], true);
+    toast('Se eliminaron todos los renglones.', { kind: 'info', action: { label: 'Deshacer', run: () => undoRef.current() } });
+  }
+
+  const allSel = rowSel.length > 0 && rowSel.length === keyed.length;
+  const total = draft.lines.length;
+  const numberShown = draft.number || p.nextNumber;
+
+  /* ---- Encabezado de la planilla ---- */
+  const header = (
+    <section className="card sheet-header">
+      <div className="hdr-number">
+        <span className="eyebrow">Consecutivo</span>
+        <strong className="doc-number">{numberShown}</strong>
+        <span className={`chip ${draft.number ? (readOnly ? 'chip-danger' : 'chip-ok') : 'chip-muted'}`}>{draft.number ? (readOnly ? 'Anulada' : p.dirty ? 'Cambios sin guardar' : 'Guardada') : 'Se asigna al guardar'}</span>
+      </div>
+      <Field label="Fecha" className="hdr-date" hint={dateLabel(draft.date)}>
+        <input type="date" value={draft.date} disabled={readOnly} onChange={e => e.target.value && setDraft(r => ({ ...r, date: e.target.value }))} />
+      </Field>
+      <div className="hdr-resp">
+        <Combo
+          label="Responsable (elaboró)"
+          value={draft.authorCode}
+          options={ro}
+          disabled={readOnly}
+          display={o => `${o.label} — ${o.detail}`}
+          onChange={code => {
+            const r = data.responsibles.find(x => x.code === code);
+            if (!r) return;
+            setDraft(d => ({ ...d, author: r.name, authorCode: r.code }));
+            db.settings.put({ key: 'lastResponsible', value: r.code });
+          }}
+          footer={
+            <button type="button" className="link-btn" onClick={p.onAddResponsible}>
+              <Plus size={15} /> Agregar responsable
+            </button>
+          }
+        />
+      </div>
+      {!mobile && (
+        <button className="hdr-new ghost" onClick={p.onNew} title="Iniciar una nueva planilla">
+          <FilePlus2 size={17} /> Nueva
+        </button>
+      )}
+      <div className="hdr-count">
+        <span className="eyebrow">Registros</span>
+        <strong>
+          {total}
+          <small> / {MAX_LINES}</small>
+        </strong>
+        <div className="meter" aria-hidden>
+          <span style={{ width: `${(total / MAX_LINES) * 100}%` }} className={total >= MAX_LINES ? 'full' : ''} />
+        </div>
+      </div>
+    </section>
+  );
+
+  /* ---- Panel de captura ---- */
+  const capture = (
+    <section className="card capture">
+      <h2 className="sr-only">Captura de labores</h2>
+      <div className="capture-body">
+        <div className="step step-workers">
+          <div className="step-head">
+            <span className="step-n">1</span>
+            <h3>Trabajadores</h3>
+            <span className={`sel-count ${selected.length ? 'on' : ''}`}>
+              {selected.length} de {activeWorkers.length} seleccionados
+            </span>
+          </div>
+          <div className="search-box">
+            <Search size={16} />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar por nombre, apellido o código" aria-label="Buscar trabajadores" />
+            {query && (
+              <button className="icon-btn ghost sm" aria-label="Limpiar búsqueda" onClick={() => setQuery('')}>
+                <X size={15} />
+              </button>
+            )}
+          </div>
+          <div className="sel-actions">
+            <button className="link-btn" onClick={() => setSelected(s => [...new Set([...s, ...shownWorkers.map(w => w.code)])])} disabled={!shownWorkers.length}>
+              <Check size={15} /> Seleccionar todos{query ? ' (filtrados)' : ''}
+            </button>
+            <button className="link-btn" onClick={() => setSelected([])} disabled={!selected.length}>
+              <X size={15} /> Deseleccionar todos
+            </button>
+          </div>
+          <div className="worker-list" role="listbox" aria-multiselectable="true" aria-label="Trabajadores disponibles">
+            {shownWorkers.map(w => {
+              const on = selected.includes(w.code);
+              const n = counts.get(w.code) || 0;
+              return (
+                <button
+                  key={w.code}
+                  title={`${w.fullName} · ${w.code}`}
+                  role="option"
+                  aria-selected={on}
+                  className={`worker ${on ? 'on' : ''}`}
+                  onClick={() => setSelected(s => (on ? s.filter(x => x !== w.code) : [...s, w.code]))}
+                >
+                  <span className="check">{on && <Check size={14} strokeWidth={3} />}</span>
+                  <span className="w-main">
+                    <span className="w-name">{w.name}</span>
+                    <span className="w-meta">
+                      <b>{w.shortCode}</b> · {w.code}
+                      <span className="w-full"> · {w.fullName}</span>
+                    </span>
+                  </span>
+                  {n > 0 && <span className="w-count" title={`${n} registro(s) en esta planilla`}>{n}</span>}
+                </button>
+              );
+            })}
+            {!activeWorkers.length && (
+              <div className="empty-mini">
+                <Users size={20} />
+                <span>No hay trabajadores activos. Active el catálogo institucional en Catálogos → Configuración.</span>
+              </div>
+            )}
+            {activeWorkers.length > 0 && !shownWorkers.length && <div className="empty-mini">Ningún trabajador coincide con «{query}».</div>}
+          </div>
+        </div>
+
+        <div className="step">
+          <div className="step-head">
+            <span className="step-n">2</span>
+            <h3>Ubicación</h3>
+          </div>
+          <div className="grid-2">
+            <Combo label="Hacienda" value={cap.farm} options={fo} onChange={chooseFarm} display={o => `${o.label} — ${o.detail}`} placeholder="Código o nombre" />
+            <Combo
+              label="Suerte"
+              value={cap.lot}
+              options={lo}
+              onChange={v => setCap(c => ({ ...c, lot: v }))}
+              display={o => `${o.label}${isLotInactive(farm, o.value) ? ' · inactiva' : ''}`}
+              placeholder={farm ? `${farm.lots.length} suertes` : 'Elija hacienda'}
+              disabled={!farm}
+              rank={(o, q) => (norm(o.label) === q ? 0 : norm(o.label).startsWith(q) ? 1 : 2)}
+            />
+          </div>
+        </div>
+
+        <div className="step">
+          <div className="step-head">
+            <span className="step-n">3</span>
+            <h3>Labor y servicio</h3>
+          </div>
+          <div className="grid-2 labor-grid">
+            <Combo label="Labor" value={cap.labor} options={lab} onChange={chooseLabor} display={o => `${o.label} — ${o.detail}`} placeholder="Código o descripción" clearable />
+            <Combo
+              label="Servicio SAP"
+              value={cap.service}
+              options={so}
+              onChange={chooseService}
+              display={o => `${o.label} — ${o.detail}`}
+              placeholder={cap.labor ? 'Servicios de la labor' : 'Código SAP o nombre'}
+              clearable
+            />
+          </div>
+          {service && (
+            <div className="svc-summary">
+              <span className="badge badge-info">{service.labor}</span>
+              <span>{service.laborName}</span>
+              <span className="sep">·</span>
+              <span className="mono">{service.sap}</span>
+              <span className="badge badge-muted">{service.unit}</span>
+            </div>
+          )}
+          <div className="act-qty">
+          <Field
+            className="act-field"
+            label="Nombre de la actividad"
+            hint={
+              service && cap.activity !== service.name ? (
+                <span className="custom-hint">
+                  Descripción personalizada · oficial: «{service.name}»{' '}
+                  <button type="button" className="link-btn sm" onClick={() => setCap(c => ({ ...c, activity: service.name }))}>
+                    <RotateCcw size={13} /> Usar oficial
+                  </button>
+                </span>
+              ) : (
+                'Se completa con el nombre del servicio y puede editarse libremente.'
+              )
+            }
+          >
+            <input value={cap.activity} onChange={e => setCap(c => ({ ...c, activity: e.target.value }))} placeholder="Ej.: Limpieza conductores" maxLength={45} />
+          </Field>
+            <Field label="Cantidad" className="qty-field">
+              <div className="qty-input">
+                <input inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value) }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
+                <span className="unit">{service?.unit || 'UM'}</span>
+              </div>
+            </Field>
+          </div>
+        </div>
+      </div>
+      <div className="capture-foot">
+        <button className="primary lg block" onClick={add} disabled={readOnly}>
+          <Plus size={19} />
+          {selected.length > 1 ? `Agregar ${selected.length} registros` : selected.length === 1 ? 'Agregar 1 registro' : 'Agregar registros'}
+        </button>
+      </div>
+    </section>
+  );
+
+  /* ---- Tabla / tarjetas ---- */
+  const toolbar = (
+    <div className="sheet-toolbar">
+      {!mobile && (
+        <label className="chk" title="Seleccionar todos los renglones">
+          <input type="checkbox" checked={allSel} disabled={!keyed.length || readOnly} onChange={e => setRowSel(e.target.checked ? keyed.map(l => l.uid!) : [])} />
+        </label>
+      )}
+      <div className="toolbar-title">
+        <h2>Detalle de la planilla</h2>
+        <span className="muted">{rowSel.length ? `${rowSel.length} seleccionados` : `${total} de ${MAX_LINES} registros · ${new Set(draft.lines.map(l => l.worker.code)).size} trabajadores`}</span>
+      </div>
+      <div className="toolbar-actions">
+        {rowSel.length > 0 && (
+          <button className="danger-ghost" onClick={() => removeRows(rowSel, `${rowSel.length} renglones eliminados.`)}>
+            <Trash2 size={16} /> Eliminar ({rowSel.length})
+          </button>
+        )}
+        <button className="ghost" onClick={undo} disabled={!history.length} title="Deshacer">
+          <Undo2 size={16} /> <span className="hide-sm">Deshacer</span>
+        </button>
+        <button className="ghost" onClick={clearAll} disabled={!total || readOnly} title="Eliminar todos los renglones">
+          <Eraser size={16} /> <span className="hide-sm">Vaciar</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const farmName = (code: string) => data.farms.find(f => f.code === code)?.name || '';
+  const rowMenu = (i: number) => [
+    { label: 'Editar', icon: <Pencil size={16} />, onClick: () => setEditing(i) },
+    { label: 'Duplicar', icon: <Copy size={16} />, onClick: () => duplicate(i), disabled: total >= MAX_LINES },
+    { label: 'Mover hacia arriba', icon: <ArrowUp size={16} />, onClick: () => move(i, -1), disabled: i === 0 },
+    { label: 'Mover hacia abajo', icon: <ArrowDown size={16} />, onClick: () => move(i, 1), disabled: i === total - 1 },
+    'sep' as const,
+    { label: 'Eliminar', icon: <Trash2 size={16} />, danger: true, onClick: () => removeRows([keyed[i].uid!], `Renglón ${i + 1} eliminado.`) },
+  ];
+
+  const table = (
+    <div className="table-wrap">
+      <table className="sheet-table">
+        <thead>
+          <tr>
+            <th className="c-chk" />
+            <th className="c-n">N°</th>
+            <th>Trabajador</th>
+            <th className="c-loc">Hac. · Suerte</th>
+            <th className="c-svc">Labor · SAP</th>
+            <th>Nombre de la actividad</th>
+            <th className="c-qty">Cantidad</th>
+            <th className="c-act">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          {keyed.map((l, i) => {
+            const on = rowSel.includes(l.uid!);
+            const f = data.farms.find(x => x.code === l.farm);
+            return (
+              <tr key={l.uid} className={`${on ? 'on' : ''} ${dupIdx.has(i) ? 'dup' : ''}`}>
+                <td className="c-chk">
+                  <input type="checkbox" aria-label={`Seleccionar renglón ${i + 1}`} checked={on} disabled={readOnly} onChange={e => setRowSel(s => (e.target.checked ? [...s, l.uid!] : s.filter(x => x !== l.uid)))} />
+                </td>
+                <td className="c-n">{i + 1}</td>
+                <td>
+                  <div className="t-worker">
+                    <strong>{l.worker.name}</strong>
+                    <span>
+                      {lineWorkerCode(l)}
+                      {dupIdx.has(i) && (
+                        <em className="dup-flag" title="Renglón idéntico a otro de la planilla">
+                          <TriangleAlert size={12} /> Duplicado
+                        </em>
+                      )}
+                    </span>
+                  </div>
+                </td>
+                <td className="c-loc" title={`${l.farm} — ${farmName(l.farm)} · suerte ${l.lot}${isLotInactive(f, l.lot) ? ' (inactiva)' : ''}`}>
+                  <span className="loc">
+                    {l.farm}
+                    <i>·</i>
+                    {l.lot}
+                    {isLotInactive(f, l.lot) && <em className="dot-warn" />}
+                  </span>
+                </td>
+                <td className="c-svc">
+                  <span className="svc">
+                    <b>{l.labor}</b> {l.sap}
+                  </span>
+                </td>
+                <td>
+                  <input className="cell-input" aria-label={`Actividad ${i + 1}`} value={l.activity} disabled={readOnly} maxLength={45} onChange={e => updateLine(i, { activity: e.target.value })} />
+                </td>
+                <td className="c-qty">
+                  <div className="cell-qty">
+                    <input aria-label={`Cantidad ${i + 1}`} inputMode="decimal" value={l.quantity} disabled={readOnly} onChange={e => updateLine(i, { quantity: cleanQty(e.target.value) })} onBlur={e => e.target.value !== '' && Number.isFinite(Number(e.target.value)) && updateLine(i, { quantity: Number(e.target.value).toFixed(Math.max(2, (e.target.value.split('.')[1] || '').length)) })} />
+                    <small>{l.unit}</small>
+                  </div>
+                </td>
+                <td className="c-act">
+                  {!readOnly && (
+                    <div className="row-actions">
+                      <button className="icon-btn ghost" title="Editar" aria-label={`Editar renglón ${i + 1}`} onClick={() => setEditing(i)}>
+                        <Pencil size={16} />
+                      </button>
+                      <button className="icon-btn ghost" title="Duplicar" aria-label={`Duplicar renglón ${i + 1}`} onClick={() => duplicate(i)} disabled={total >= MAX_LINES}>
+                        <Copy size={16} />
+                      </button>
+                      <button className="icon-btn ghost" title="Subir" aria-label={`Subir renglón ${i + 1}`} onClick={() => move(i, -1)} disabled={i === 0}>
+                        <ArrowUp size={16} />
+                      </button>
+                      <button className="icon-btn ghost" title="Bajar" aria-label={`Bajar renglón ${i + 1}`} onClick={() => move(i, 1)} disabled={i === total - 1}>
+                        <ArrowDown size={16} />
+                      </button>
+                      <button className="icon-btn ghost danger-icon" title="Eliminar" aria-label={`Eliminar renglón ${i + 1}`} onClick={() => removeRows([l.uid!], `Renglón ${i + 1} eliminado.`)}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  const cards = (
+    <div className="line-cards">
+      {keyed.map((l, i) => {
+        const on = rowSel.includes(l.uid!);
+        return (
+          <div key={l.uid} className={`line-card ${on ? 'on' : ''} ${dupIdx.has(i) ? 'dup' : ''}`}>
+            <button className="lc-n" aria-label={`Seleccionar renglón ${i + 1}`} aria-pressed={on} disabled={readOnly} onClick={() => setRowSel(s => (on ? s.filter(x => x !== l.uid) : [...s, l.uid!]))}>
+              {on ? <Check size={16} strokeWidth={3} /> : i + 1}
+            </button>
+            <button className="lc-main" onClick={() => !readOnly && setEditing(i)}>
+              <span className="lc-name">{l.worker.name}</span>
+              <span className="lc-meta">
+                {lineWorkerCode(l)} · Hac. {l.farm} · Suerte {l.lot}
+              </span>
+              <span className="lc-meta">
+                <b>{l.labor}</b> {l.sap} · {l.activity}
+              </span>
+              {dupIdx.has(i) && (
+                <span className="dup-flag">
+                  <TriangleAlert size={12} /> Renglón duplicado
+                </span>
+              )}
+            </button>
+            <div className="lc-qty">
+              <input aria-label={`Cantidad ${i + 1}`} inputMode="decimal" value={l.quantity} disabled={readOnly} onChange={e => updateLine(i, { quantity: cleanQty(e.target.value) })} onBlur={e => e.target.value !== '' && Number.isFinite(Number(e.target.value)) && updateLine(i, { quantity: Number(e.target.value).toFixed(Math.max(2, (e.target.value.split('.')[1] || '').length)) })} />
+              <small>{l.unit}</small>
+            </div>
+            {!readOnly && <Menu trigger={<Ellipsis size={18} />} items={rowMenu(i)} label={`Acciones del renglón ${i + 1}`} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const empty = (
+    <div className="empty">
+      <div className="empty-icon">
+        <ClipboardList size={26} />
+      </div>
+      <strong>La planilla no tiene registros</strong>
+      <span>{mobile ? 'Vaya a «Captura», seleccione trabajadores y agregue la labor.' : 'Seleccione trabajadores en el panel de captura y agregue la labor.'}</span>
+      {mobile && (
+        <button className="primary" onClick={() => setPane('captura')}>
+          <Plus size={16} /> Ir a captura
+        </button>
+      )}
+    </div>
+  );
+
+  const actions = (
+    <div className={mobile ? 'mobile-actions' : 'sheet-actions'}>
+      <button className="primary" onClick={p.onSave} disabled={p.saving || readOnly || !total}>
+        <Save size={17} /> {p.saving ? 'Guardando…' : 'Guardar'}
+      </button>
+      <button onClick={() => p.onOutput('preview')} disabled={!total}>
+        <Eye size={17} /> Vista previa
+      </button>
+      <button onClick={() => p.onOutput('pdf')} disabled={!total}>
+        <FileDown size={17} /> {mobile ? 'PDF' : 'Descargar PDF'}
+      </button>
+      {!mobile && (
+        <>
+          <button onClick={() => p.onOutput('xlsx')} disabled={!total}>
+            <FileSpreadsheet size={17} /> Excel
+          </button>
+          <button onClick={() => p.onOutput('print')} disabled={!total}>
+            <Printer size={17} /> Imprimir
+          </button>
+          <button onClick={() => p.onOutput('share')} disabled={!total}>
+            <Share2 size={17} /> Compartir
+          </button>
+        </>
+      )}
+      {mobile && (
+        <Menu
+          trigger={<Ellipsis size={20} />}
+          items={[
+            { label: 'Exportar Excel', icon: <FileSpreadsheet size={16} />, onClick: () => p.onOutput('xlsx'), disabled: !total },
+            { label: 'Imprimir', icon: <Printer size={16} />, onClick: () => p.onOutput('print'), disabled: !total },
+            { label: 'Compartir PDF', icon: <Share2 size={16} />, onClick: () => p.onOutput('share'), disabled: !total },
+            'sep',
+            { label: 'Nueva planilla', icon: <FilePlus2 size={16} />, onClick: p.onNew },
+          ]}
+        />
+      )}
+    </div>
+  );
+
+  return (
+    <div className="editor">
+      {readOnly && (
+        <div className="banner banner-danger">
+          <Ban size={18} /> Planilla anulada{draft.voidReason ? `: ${draft.voidReason}` : ''}. Se conserva solo para consulta y no puede modificarse.
+        </div>
+      )}
+      {mobile && header}
+      {mobile && (
+        <div className="segmented" role="tablist">
+          <button role="tab" aria-selected={pane === 'captura'} className={pane === 'captura' ? 'on' : ''} onClick={() => setPane('captura')}>
+            <UserRound size={16} /> Captura {selected.length > 0 && <span className="pill">{selected.length}</span>}
+          </button>
+          <button role="tab" aria-selected={pane === 'planilla'} className={pane === 'planilla' ? 'on' : ''} onClick={() => setPane('planilla')}>
+            <ClipboardList size={16} /> Planilla <span className="pill">{total}</span>
+          </button>
+        </div>
+      )}
+      <div className={`workspace ${readOnly ? 'read-only' : ''}`}>
+        {(!mobile || pane === 'captura') && !readOnly && capture}
+        {(!mobile || pane === 'planilla' || readOnly) && (
+          <div className="sheet-col">
+            {!mobile && header}
+            <section className="card sheet">
+              {toolbar}
+              {total ? (mobile ? cards : table) : empty}
+              {!mobile && actions}
+            </section>
+          </div>
+        )}
+      </div>
+      {mobile && (pane === 'planilla' || readOnly) && actions}
+      {editing !== null && draft.lines[editing] && (
+        <LineEditor
+          data={data}
+          line={draft.lines[editing]}
+          index={editing}
+          onClose={() => setEditing(null)}
+          onSave={l => {
+            updateLine(editing, l);
+            setEditing(null);
+          }}
+          onDelete={() => {
+            removeRows([keyed[editing].uid!], `Renglón ${editing + 1} eliminado.`);
+            setEditing(null);
+          }}
+          onDuplicate={() => {
+            duplicate(editing);
+            setEditing(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------- Editor individual de renglón ---------- */
+function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate }: { data: Data; line: Line; index: number; onClose: () => void; onSave: (l: Line) => void; onDelete: () => void; onDuplicate: () => void }) {
+  const [l, setL] = useState<Line>(structuredClone(line));
+  const farm = data.farms.find(f => f.code === l.farm);
+  const svc = data.services.find(s => serviceKey(s) === serviceKey(l));
+  const toast = useToast();
+  const workerOpts = useMemo(() => {
+    const o = data.workers.filter(w => w.active).map(w => ({ value: w.code, label: w.name, detail: w.shortCode, search: `${w.code} ${w.fullName}` }));
+    if (!o.some(x => x.value === l.worker.code)) o.unshift({ value: l.worker.code, label: l.worker.name, detail: lineWorkerCode(l), search: '' });
+    return o;
+  }, [data.workers]);
+  const [labor, setLabor] = useState(l.labor);
+  const svcOpts = useMemo(() => {
+    const o = serviceOptions(data.services, labor);
+    if (!svc) o.unshift({ value: serviceKey(l), label: l.sap, detail: `${l.labor} · ${l.unit} (histórico)`, muted: true });
+    return o;
+  }, [data.services, labor]);
+  function save() {
+    if (!l.farm || !l.lot || !l.labor || !l.sap || !l.activity.trim() || l.quantity === '' || !Number.isFinite(Number(l.quantity))) return toast('Complete todos los campos del renglón.', { kind: 'error' });
+    onSave({ ...l, activity: l.activity.trim(), quantity: Number(l.quantity).toFixed(Math.max(2, (l.quantity.split('.')[1] || '').length)) });
+  }
+  return (
+    <Modal
+      title={`Editar renglón ${index + 1}`}
+      subtitle="Los cambios se aplican a esta planilla en edición."
+      icon={<Pencil size={18} />}
+      onClose={onClose}
+      size="md"
+      footer={
+        <>
+          <button className="danger-ghost" onClick={onDelete}>
+            <Trash2 size={16} /> Eliminar
+          </button>
+          <button className="ghost" onClick={onDuplicate}>
+            <Copy size={16} /> Duplicar
+          </button>
+          <span className="grow" />
+          <button onClick={onClose}>Cancelar</button>
+          <button className="primary" onClick={save}>
+            <Check size={16} /> Aplicar
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <div className="span-2">
+          <Combo
+            label="Trabajador"
+            value={l.worker.code}
+            options={workerOpts}
+            display={o => `${o.label} — ${o.detail}`}
+            onChange={code => {
+              const w = data.workers.find(x => x.code === code);
+              if (w) setL({ ...l, worker: { code: w.code, shortCode: w.shortCode, name: w.name, fullName: w.fullName } });
+            }}
+          />
+        </div>
+        <Combo label="Hacienda" value={l.farm} options={farmOptions(data.farms)} display={o => `${o.label} — ${o.detail}`} onChange={code => setL({ ...l, farm: code, lot: data.farms.find(f => f.code === code)?.lots.includes(l.lot) ? l.lot : '' })} />
+        <Combo label="Suerte" value={l.lot} options={lotOptions(farm)} display={o => `${o.label}${isLotInactive(farm, o.value) ? ' · inactiva' : ''}`} onChange={lot => setL({ ...l, lot })} disabled={!farm} />
+        <Combo
+          label="Labor"
+          value={labor}
+          options={laborOptions(data.services)}
+          display={o => `${o.label} — ${o.detail}`}
+          onChange={code => {
+            setLabor(code);
+          }}
+        />
+        <Combo
+          label="Servicio SAP"
+          value={serviceKey(l)}
+          options={svcOpts}
+          display={o => `${o.label} — ${o.detail}`}
+          onChange={key => {
+            const s = data.services.find(x => serviceKey(x) === key);
+            if (!s) return;
+            const official = data.services.find(x => serviceKey(x) === serviceKey(l))?.name;
+            setLabor(s.labor);
+            setL({ ...l, labor: s.labor, sap: s.sap, unit: s.unit, activity: !l.activity || l.activity === official ? s.name : l.activity });
+          }}
+        />
+        <Field label="Nombre de la actividad" className="span-2" hint={svc && l.activity !== svc.name ? `Oficial: «${svc.name}»` : undefined}>
+          <input value={l.activity} maxLength={45} onChange={e => setL({ ...l, activity: e.target.value })} />
+        </Field>
+        <Field label={`Cantidad · ${l.unit || 'UM'}`}>
+          <input className="qty-big" inputMode="decimal" value={l.quantity} onChange={e => setL({ ...l, quantity: cleanQty(e.target.value) })} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
