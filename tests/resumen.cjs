@@ -13,6 +13,7 @@ const SUITES = [
   ['sql', 'Base de datos: migración, RLS y concurrencia (PostgreSQL local)'],
   ['e2e', 'Regresión funcional (e2e)'],
   ['v030', 'V0.3.0: remesa, arrastre, cantidades, panel, PNG'],
+  ['codificacion', 'V0.3.1: codificación Labor + SAP + UM (captura y editor)'],
   ['integridad', 'Integridad: respaldo, restauración, restablecer, concurrencia, modo de numeración'],
   ['central', 'Numeración central (código desactivado en producción; Supabase simulado)'],
   ['mig010', 'Migración 0.1.0 → actual'],

@@ -75,10 +75,14 @@ async function options(p, label, text) {
   ok('13. ALR 19074 muestra UM MJO y PAQ', o.length === 2 && o.some(x => x.includes('MJO')) && o.some(x => x.includes('PAQ')));
   await pick(p, 'Labor', 'MAN', 'MAN');
   o = await options(p, 'Servicio SAP', '');
-  ok('13. Labor MAN filtra sus 3 servicios primero', o.slice(0, 3).every(x => x.includes('MAN')) && !o[3].includes('MAN'), `${o.length} opciones`);
+  // V0.3.1: con labor elegida solo se listan SUS servicios (no se mezclan los de otras labores).
+  ok('13. Labor MAN lista únicamente sus 3 servicios', o.length === 3 && ['12001', '12005', '12007'].every(c => o.some(x => x.includes(c))), `${o.length} opciones`);
   await pick(p, 'Labor', 'DEG', 'DEG');
-  o = (await options(p, 'Servicio SAP', '')).filter(x => x.includes('DEG'));
-  ok('13. Labor DEG con 2 servicios', o.length === 2);
+  o = await options(p, 'Servicio SAP', '');
+  ok('13. Labor DEG con 2 servicios', o.length === 2 && o.some(x => x.includes('21039')) && o.some(x => x.includes('21040')));
+  // Buscar directamente por SAP en todos los servicios exige limpiar la labor (V0.3.1)
+  await p.locator('.combo', { has: p.locator('.field-label', { hasText: /^Labor$/ }) }).first().locator('.combo-clear').click();
+  await p.keyboard.press('Escape');
 
   // 12. Suertes por hacienda
   await pick(p, 'Suerte', '02A', '02A');

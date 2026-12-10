@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { servicesFor } from './coding';
 import { db, serviceKey, type Farm, type Service, type Worker, type Responsible, type Report, type DeletedReport, type PendingReport } from './db';
 import type { ComboOption } from '../components/Combo';
 
@@ -69,23 +70,23 @@ export const laborOptions = (services: Service[]): ComboOption[] => {
   return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
 };
 
-/** Servicios SAP: si hay labor seleccionada, primero los de esa labor y luego coincidencias de otras. */
-export const serviceOptions = (services: Service[], labor: string): ComboOption[] => {
-  const act = services.filter(x => x.active !== false);
-  const mk = (s: Service, group?: string): ComboOption => ({
-    value: serviceKey(s),
-    label: s.sap,
-    detail: s.name,
-    search: `${s.labor} ${s.laborName} ${s.unit}`,
-    group,
-    badges: [
-      { text: s.labor, tone: 'info' },
-      { text: s.unit, tone: 'muted' },
-    ],
-  });
-  if (!labor) return act.map(s => mk(s)).sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
-  return [...act.filter(s => s.labor === labor).map(s => mk(s, `Servicios de ${labor}`)), ...act.filter(s => s.labor !== labor).map(s => mk(s, 'Otras labores'))];
-};
+/**
+ * Servicios SAP. Con labor seleccionada, SOLO los servicios de esa labor; sin labor, todos los activos.
+ * La UM y (sin labor) la labor se muestran como indicadores compactos para distinguir variantes
+ * (p. ej., ALR 19074 MJO/PAQ o CQM/CQP 17009).
+ */
+export const serviceOptions = (services: Service[], labor: string): ComboOption[] =>
+  servicesFor(services, labor)
+    .map(
+      (s): ComboOption => ({
+        value: serviceKey(s),
+        label: s.sap,
+        detail: s.name,
+        search: `${s.labor} ${s.laborName} ${s.unit}`,
+        badges: labor ? [{ text: s.unit, tone: 'muted' }] : [{ text: s.labor, tone: 'info' }, { text: s.unit, tone: 'muted' }],
+      }),
+    )
+    .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
 
 export const workerOptions = (workers: Worker[], current?: { code: string; name: string }): ComboOption[] => {
   const opts: ComboOption[] = workers

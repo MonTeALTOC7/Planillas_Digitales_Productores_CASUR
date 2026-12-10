@@ -87,6 +87,10 @@ jobs:
         id: v030
         if: ${{ !cancelled() && steps.server.outcome == 'success' }}
         run: node tests/v030.cjs "$BASE_URL" "$LINK" resultados/v030 2>&1 | tee resultados/logs/v030.log
+      - name: Codificación Labor + SAP + UM (captura, editor, históricos, salidas, teléfono, sin conexión)
+        id: codificacion
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node tests/codificacion.cjs "$BASE_URL" "$LINK" resultados/codificacion 2>&1 | tee resultados/logs/codificacion.log
       - name: Integridad (respaldo, restauración, restablecer, concurrencia, modo de numeración)
         id: integridad
         if: ${{ !cancelled() && steps.server.outcome == 'success' }}
