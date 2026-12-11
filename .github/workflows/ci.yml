@@ -1,0 +1,136 @@
+# Integración continua: compila y prueba cada PR. NO publica nada (la publicación estable está en pages.yml).
+# Las pruebas usan exclusivamente trabajadores y usuarios SINTÉTICOS (tests/fixtures/sinteticos).
+name: CI (compilación y pruebas)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  BASE_URL: http://localhost:4173/Planillas_Digitales_Productores_CASUR/
+  CENTRAL_URL: http://localhost:4174/Planillas_Digitales_Productores_CASUR/
+  LINK: tests/fixtures/sinteticos/enlace-instancia.txt
+  PGHOST: localhost
+  PGPORT: 5432
+  PGUSER: postgres
+  PGPASSWORD: postgres
+# Shell explícito: activa «pipefail», para que «prueba | tee registro» conserve el código de salida de la prueba.
+defaults:
+  run:
+    shell: bash
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependencias
+        run: npm ci
+      - name: Compilación (TypeScript + Vite)
+        id: build
+        run: |
+          npm run build
+          # Compilación aparte, SOLO para probar el código de numeración central (desactivado en producción).
+          VITE_CENTRAL_ENABLED=1 npx vite build --outDir dist-central >/dev/null
+          mkdir -p resultados/logs
+      # Cada suite guarda su registro en resultados/logs/<id>.log. Las suites se ejecutan aunque otra falle
+      # (solo dependen de su preparación); el resumen final distingue aprobadas, fallidas y no ejecutadas.
+      - name: Prueba 16 · sin datos personales ni secretos en archivos públicos
+        id: privacidad
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node tests/privacidad.cjs dist 2>&1 | tee resultados/logs/privacidad.log
+      - name: Herramientas del sistema (psql, poppler)
+        id: apt
+        if: ${{ !cancelled() }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client poppler-utils >/dev/null
+      - name: Base de datos · migración, seguridad (RLS) y concurrencia
+        id: sql
+        if: ${{ !cancelled() && steps.apt.outcome == 'success' }}
+        run: bash tests/sql/run.sh 2>&1 | tee resultados/logs/sql.log
+      - name: Navegador de pruebas (Playwright + Chromium)
+        id: pw
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          npm i --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Enlace de instancia sintético y servidores de vista previa
+        id: server
+        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}
+        run: |
+          node scripts/instance-link.mjs tests/fixtures/sinteticos/trabajadores.json "$BASE_URL" > "$LINK"
+          npx vite preview --port 4173 --strictPort > preview.log 2>&1 &
+          npx vite preview --outDir dist-central --port 4174 --strictPort > preview-central.log 2>&1 &
+          npx --yes wait-on -t 60000 "$BASE_URL" "$CENTRAL_URL"
+      - name: Regresión funcional (e2e)
+        id: e2e
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node tests/e2e.cjs "$BASE_URL" "$LINK" resultados/e2e 2>&1 | tee resultados/logs/e2e.log
+      - name: Pruebas V0.3.0 (remesa, arrastre, cantidades, panel, desbordamiento, PNG)
+        id: v030
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node tests/v030.cjs "$BASE_URL" "$LINK" resultados/v030 2>&1 | tee resultados/logs/v030.log
+      - name: Codificación Labor + SAP + UM (captura, editor, históricos, salidas, teléfono, sin conexión)
+        id: codificacion
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node tests/codificacion.cjs "$BASE_URL" "$LINK" resultados/codificacion 2>&1 | tee resultados/logs/codificacion.log
+      - name: Integridad (respaldo, restauración, restablecer, concurrencia, modo de numeración)
+        id: integridad
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node tests/integridad.cjs "$BASE_URL" "$LINK" resultados/integridad 2>&1 | tee resultados/logs/integridad.log
+      - name: Numeración central (código desactivado en producción; Supabase simulado sobre la migración real)
+        id: central
+        if: ${{ !cancelled() && steps.server.outcome == 'success' && steps.apt.outcome == 'success' }}
+        run: node tests/central.cjs "$CENTRAL_URL" resultados/central 2>&1 | tee resultados/logs/central.log
+      - name: Compilaciones anteriores para migración (0.1.0 y 0.2.0)
+        id: old
+        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}
+        run: |
+          for v in 30e5343:v010 a8936eb:v020; do
+            git worktree add "/tmp/${v#*:}" "${v%%:*}"
+            (cd "/tmp/${v#*:}" && npm ci --no-audit --no-fund >/dev/null && npx vite build >/dev/null)
+          done
+      - name: Migración 0.1.0 → actual
+        id: mig010
+        if: ${{ !cancelled() && steps.old.outcome == 'success' && steps.server.outcome == 'success' }}
+        run: node tests/migracion.cjs /tmp/v010/dist dist "$LINK" 2>&1 | tee resultados/logs/mig010.log
+      - name: Migración 0.2.0 → 0.3.0, respaldo y restauración
+        id: mig020
+        if: ${{ !cancelled() && steps.old.outcome == 'success' && steps.server.outcome == 'success' }}
+        run: node tests/migracion-v030.cjs /tmp/v020/dist dist "$LINK" resultados/migracion 2>&1 | tee resultados/logs/mig020.log
+      - name: Capturas de control visual (sintéticas)
+        id: capturas
+        if: ${{ !cancelled() && steps.server.outcome == 'success' }}
+        run: node tests/screens.cjs "$BASE_URL" "$LINK" resultados/capturas 2>&1 | tee resultados/logs/capturas.log
+      - name: Resumen (aprobadas · fallidas · no ejecutadas)
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: node tests/resumen.cjs resultados/logs
+      - name: Resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-pruebas
+          path: |
+            resultados/
+            preview.log
+            preview-central.log
+          retention-days: 14
