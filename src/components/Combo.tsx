@@ -174,7 +174,11 @@ export function Combo({
           }}
         />
         {clearable && value && !disabled ? (
-          <button type="button" className="combo-clear" aria-label="Limpiar" onMouseDown={e => e.preventDefault()} onClick={e => {
+          <button type="button" className="combo-clear" aria-label="Limpiar" onMouseDown={e => {
+            // No abrir la lista al limpiar: al desplazarse se perdía el clic (el botón se movía).
+            e.preventDefault();
+            e.stopPropagation();
+          }} onClick={e => {
             e.stopPropagation();
             onChange('');
           }}>

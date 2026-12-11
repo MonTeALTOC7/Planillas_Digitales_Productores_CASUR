@@ -27,6 +27,8 @@ async function addGroup(p, names, lot, sap, activity, qty, labor) {
   await selectWorkers(p, names);
   await pick(p, 'Suerte', lot);
   if (labor) await pick(p, 'Labor', labor);
+  else await p.locator('.combo', { has: p.locator('.field-label', { hasText: /^Labor$/ }) }).first().locator('.combo-clear').click().catch(() => {}); // buscar por SAP en todos los servicios
+  await p.keyboard.press('Escape');
   await pick(p, 'Servicio SAP', sap);
   await p.locator('input[placeholder="Ej.: Limpieza conductores"]').fill(activity);
   await p.locator('input[aria-label="Cantidad"]').fill(qty);

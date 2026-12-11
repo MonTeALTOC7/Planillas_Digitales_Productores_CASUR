@@ -6,14 +6,20 @@ import {
   ArrowDown, ArrowUp, ArrowUpDown, Ban, Check, ClipboardList, Copy, Ellipsis, Eraser, Eye, FileDown, FileImage, FileSpreadsheet, FilePlus2, Pencil, Plus, Printer, RotateCcw,
   Save, Search, Share2, Trash2, TriangleAlert, Undo2, UserRound, Users, X,
 } from 'lucide-react';
-import { dateLabel, lineWorkerCode, norm, sameLine, serviceKey, uid, type Line, type Report, type Worker } from '../data/db';
+import { dateLabel, lineWorkerCode, norm, sameLine, serviceKey, uid, type Line, type Report, type Service, type Worker } from '../data/db';
 import { farmOptions, laborOptions, lotOptions, responsibleOptions, serviceOptions, isLotInactive, type Data } from '../data/store';
 import { Combo } from '../components/Combo';
+import { officialName, applyLabor, applyService, findActiveService, isActive, isHistoric, normalizeCapture, recoverDisplaced, restoreOfficial, validateLineCoding, type Coding } from '../data/coding';
 import { Field, Menu, Modal, selectOnFocus, useConfirm, useMedia, useToast } from '../components/ui';
 import { db } from '../data/db';
 
 export const MAX_LINES = 28;
-type Capture = { farm: string; lot: string; labor: string; service: string; activity: string; quantity: string };
+type Capture = { farm: string; lot: string; labor: string; service: string; activity: string; quantity: string; displaced?: string; qtyUnit?: string };
+const capCoding = (c: Capture): Coding => {
+  const [, sap = '', unit = ''] = c.service.split('|');
+  return { labor: c.labor, sap, unit, activity: c.activity, quantity: c.quantity, displaced: c.displaced, qtyUnit: c.qtyUnit };
+};
+const fromCoding = (c: Capture, k: Coding): Capture => ({ ...c, labor: k.labor, service: k.sap ? serviceKey(k) : '', activity: k.activity, quantity: k.quantity, displaced: k.displaced, qtyUnit: k.qtyUnit });
 const CAPTURE_KEY = 'casur.capture.v2';
 
 export type OutputKind = 'preview' | 'pdf' | 'png' | 'xlsx' | 'print' | 'share';
@@ -64,8 +70,9 @@ export function Editor(p: Props) {
       const farm = data.farms.find(f => f.code === c.farm) ? c.farm : data.settings.defaultFarm || '993';
       const f = data.farms.find(x => x.code === farm);
       const lot = f?.lots.includes(c.lot) ? c.lot : '';
-      const svc = data.services.find(s => serviceKey(s) === c.service);
-      return { ...c, farm, lot, service: svc ? c.service : '', labor: data.services.some(s => s.labor === c.labor) ? c.labor : '' };
+      // Preferencias antiguas: nunca deben producir combinaciones incompatibles ni servicios inactivos.
+      const n = normalizeCapture(data.services, c.labor, c.service);
+      return { ...c, farm, lot, labor: n.labor, service: n.service, activity: n.service ? c.activity : '', quantity: n.cleared ? '' : c.quantity };
     });
   }, [data.ready, data.farms.length, data.services.length]);
 
@@ -90,26 +97,15 @@ export function Editor(p: Props) {
       return { ...c, farm: code, lot: f?.lots.includes(c.lot) ? c.lot : '' };
     });
   }
-  function chooseLabor(code: string) {
-    setCap(c => {
-      if (code === c.labor) return c;
-      const current = data.services.find(x => serviceKey(x) === c.service);
-      if (current && current.labor === code) return { ...c, labor: code };
-      const own = data.services.filter(x => x.labor === code && x.active !== false);
-      // Una labor con un único servicio lo selecciona automáticamente.
-      if (own.length === 1) return { ...c, labor: code, service: serviceKey(own[0]), activity: own[0].name };
-      return { ...c, labor: code, service: '', activity: '' };
-    });
+  const qtyRef = useRef<HTMLInputElement>(null);
+  /** Aplica un cambio de codificación (labor/servicio) en una sola operación; si la UM cambió, pide la cantidad. */
+  function recode(next: Coding) {
+    const prev = capCoding(cap);
+    setCap(c => fromCoding(c, next));
+    if (next.sap && !next.quantity && next.unit !== prev.unit) setTimeout(() => qtyRef.current?.focus(), 30);
   }
-  function chooseService(key: string) {
-    const s = data.services.find(x => serviceKey(x) === key);
-    setCap(c => {
-      if (!s) return { ...c, service: '', activity: c.service ? '' : c.activity };
-      if (key === c.service) return c;
-      // Nuevo servicio: se propone su nombre oficial; luego puede editarse libremente.
-      return { ...c, labor: s.labor, service: key, activity: s.name };
-    });
-  }
+  const chooseLabor = (code: string) => recode(applyLabor(data.services, capCoding(cap), code));
+  const chooseService = (key: string) => recode(applyService(data.services, capCoding(cap), data.services.find(x => serviceKey(x) === key && isActive(x))));
 
   function add() {
     if (readOnly) return;
@@ -117,7 +113,7 @@ export function Editor(p: Props) {
     if (!selected.length) problems.push('seleccione al menos un trabajador');
     if (!farm) problems.push('elija la hacienda');
     if (!cap.lot) problems.push('elija la suerte');
-    if (!service) problems.push('elija el servicio SAP');
+    if (!service || !findActiveService(data.services, service)) problems.push('elija un servicio SAP vigente (labor + SAP + UM)');
     if (!cap.activity.trim()) problems.push('escriba el nombre de la actividad');
     if (cap.quantity === '' || !Number.isFinite(Number(cap.quantity)) || Number(cap.quantity) < 0) problems.push('digite una cantidad válida');
     if (problems.length) {
@@ -387,6 +383,14 @@ export function Editor(p: Props) {
               display={o => `${o.label} — ${o.detail}`}
               placeholder={cap.labor ? 'Servicios de la labor' : 'Código SAP o nombre'}
               clearable
+              empty={cap.labor ? 'Esta labor no tiene servicios vigentes' : 'Sin coincidencias'}
+              footer={
+                cap.labor ? (
+                  <button type="button" className="link-btn sm" onClick={() => chooseLabor('')}>
+                    Limpiar labor y buscar en todos los servicios
+                  </button>
+                ) : undefined
+              }
             />
           </div>
           {service && (
@@ -402,24 +406,13 @@ export function Editor(p: Props) {
           <Field
             className="act-field"
             label="Nombre de la actividad"
-            hint={
-              service && cap.activity !== service.name ? (
-                <span className="custom-hint">
-                  Descripción personalizada · oficial: «{service.name}»{' '}
-                  <button type="button" className="link-btn sm" onClick={() => setCap(c => ({ ...c, activity: service.name }))}>
-                    <RotateCcw size={13} /> Usar oficial
-                  </button>
-                </span>
-              ) : (
-                'Se completa con el nombre del servicio y puede editarse libremente.'
-              )
-            }
+            hint={<ActivityHint services={data.services} c={capCoding(cap)} onChange={k => setCap(c => fromCoding(c, k))} />}
           >
             <input value={cap.activity} onChange={e => setCap(c => ({ ...c, activity: e.target.value }))} placeholder="Ej.: Limpieza conductores" maxLength={45} />
           </Field>
             <Field label="Cantidad" className="qty-field">
               <div className="qty-input">
-                <input {...selectOnFocus} inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value) }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
+                <input ref={qtyRef} {...selectOnFocus} inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value), qtyUnit: undefined }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
                 <span className="unit">{service?.unit || 'UM'}</span>
               </div>
             </Field>
@@ -751,25 +744,74 @@ export function Editor(p: Props) {
   );
 }
 
+/* ---------- Nombre de la actividad: ayudas compartidas (captura y editor) ---------- */
+function ActivityHint({ services, c, onChange }: { services: Service[]; c: Coding; onChange: (c: Coding) => void }) {
+  const off = c.sap ? officialName(services, c) : undefined;
+  const custom = off !== undefined && c.activity !== off;
+  return (
+    <span className={custom || c.displaced ? 'custom-hint' : undefined}>
+      {custom ? (
+        <>
+          Descripción personalizada · oficial: «{off}»{' '}
+          <button type="button" className="link-btn sm" onClick={() => onChange(restoreOfficial(services, c))}>
+            <RotateCcw size={13} /> Restaurar nombre oficial
+          </button>
+        </>
+      ) : (
+        'Se completa con el nombre del servicio y puede editarse libremente.'
+      )}
+      {c.displaced && c.displaced !== c.activity && (
+        <>
+          {' '}
+          <button type="button" className="link-btn sm" onClick={() => onChange(recoverDisplaced(c))}>
+            <Undo2 size={13} /> Recuperar «{c.displaced.length > 24 ? c.displaced.slice(0, 23) + '…' : c.displaced}»
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
 /* ---------- Editor individual de renglón ---------- */
 function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate }: { data: Data; line: Line; index: number; onClose: () => void; onSave: (l: Line) => void; onDelete: () => void; onDuplicate: () => void }) {
   const [l, setL] = useState<Line>(structuredClone(line));
+  const [displaced, setDisplaced] = useState<string | undefined>();
+  const [qtyUnit, setQtyUnit] = useState<string | undefined>();
   const farm = data.farms.find(f => f.code === l.farm);
-  const svc = data.services.find(s => serviceKey(s) === serviceKey(l));
   const toast = useToast();
+  const qtyRef = useRef<HTMLInputElement>(null);
   const workerOpts = useMemo(() => {
     const o = data.workers.filter(w => w.active).map(w => ({ value: w.code, label: w.name, detail: w.shortCode, search: `${w.code} ${w.fullName}` }));
     if (!o.some(x => x.value === l.worker.code)) o.unshift({ value: l.worker.code, label: l.worker.name, detail: lineWorkerCode(l), search: '' });
     return o;
   }, [data.workers]);
-  const [labor, setLabor] = useState(l.labor);
+  const coding: Coding = { labor: l.labor, sap: l.sap, unit: l.unit, activity: l.activity, quantity: l.quantity, displaced, qtyUnit };
+  const original = serviceKey(line);
+  const historic = !!line.sap && isHistoric(data.services, line);
+  /** Misma lógica que la captura inicial: labor, SAP, descripción y UM cambian en una sola operación. */
+  const recode = (next: Coding) => {
+    setL(x => ({ ...x, labor: next.labor, sap: next.sap, unit: next.unit, activity: next.activity, quantity: next.quantity }));
+    setDisplaced(next.displaced);
+    setQtyUnit(next.qtyUnit);
+    if (next.sap && !next.quantity && next.unit !== l.unit) setTimeout(() => qtyRef.current?.focus(), 30);
+  };
   const svcOpts = useMemo(() => {
-    const o = serviceOptions(data.services, labor);
-    if (!svc) o.unshift({ value: serviceKey(l), label: l.sap, detail: `${l.labor} · ${l.unit} (histórico)`, muted: true });
+    const o = serviceOptions(data.services, l.labor);
+    // Servicio histórico del renglón original (inexistente o inactivo): se muestra, no se ofrece para nuevas capturas.
+    if (historic && l.sap && serviceKey(l) === original && !o.some(x => x.value === original)) o.unshift({ value: original, label: l.sap, detail: l.activity, muted: true, badges: [{ text: l.unit, tone: 'muted' }, { text: 'Histórico', tone: 'warn' }] });
     return o;
-  }, [data.services, labor]);
+  }, [data.services, l.labor, l.sap, l.unit]);
+  const laborOpts = useMemo(() => {
+    const o = laborOptions(data.services);
+    if (l.labor && !o.some(x => x.value === l.labor)) o.unshift({ value: l.labor, label: l.labor, detail: 'Histórica', muted: true });
+    return o;
+  }, [data.services, l.labor]);
   function save() {
-    if (!l.farm || !l.lot || !l.labor || !l.sap || !l.activity.trim() || l.quantity === '' || !Number.isFinite(Number(l.quantity))) return toast('Complete todos los campos del renglón.', { kind: 'error' });
+    if (!l.farm || !l.lot || !l.activity.trim() || l.quantity === '') return toast('Complete todos los campos del renglón.', { kind: 'error' });
+    if (!Number.isFinite(Number(l.quantity)) || Number(l.quantity) < 0) return toast('La cantidad no es válida.', { kind: 'error' });
+    // La codificación debe ser vigente; solo se conserva la histórica original si no se modificó.
+    const issue = validateLineCoding(data.services, l, new Set([original]));
+    if (issue) return toast(`Codificación inválida: ${issue}. Seleccione un servicio vigente.`, { kind: 'error' });
     onSave({ ...l, activity: l.activity.trim(), quantity: Number(l.quantity).toFixed(Math.max(2, (l.quantity.split('.')[1] || '').length)) });
   }
   return (
@@ -810,33 +852,34 @@ function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate 
         </div>
         <Combo label="Hacienda" value={l.farm} options={farmOptions(data.farms)} display={o => `${o.label} — ${o.detail}`} onChange={code => setL({ ...l, farm: code, lot: data.farms.find(f => f.code === code)?.lots.includes(l.lot) ? l.lot : '' })} />
         <Combo label="Suerte" value={l.lot} options={lotOptions(farm)} display={o => `${o.label}${isLotInactive(farm, o.value) ? ' · inactiva' : ''}`} onChange={lot => setL({ ...l, lot })} disabled={!farm} />
-        <Combo
-          label="Labor"
-          value={labor}
-          options={laborOptions(data.services)}
-          display={o => `${o.label} — ${o.detail}`}
-          onChange={code => {
-            setLabor(code);
-          }}
-        />
+        <Combo label="Labor" value={l.labor} options={laborOpts} display={o => `${o.label} — ${o.detail}`} placeholder="Código o descripción" clearable onChange={code => recode(applyLabor(data.services, coding, code))} />
         <Combo
           label="Servicio SAP"
-          value={serviceKey(l)}
+          value={l.sap ? serviceKey(l) : ''}
           options={svcOpts}
           display={o => `${o.label} — ${o.detail}`}
-          onChange={key => {
-            const s = data.services.find(x => serviceKey(x) === key);
-            if (!s) return;
-            const official = data.services.find(x => serviceKey(x) === serviceKey(l))?.name;
-            setLabor(s.labor);
-            setL({ ...l, labor: s.labor, sap: s.sap, unit: s.unit, activity: !l.activity || l.activity === official ? s.name : l.activity });
-          }}
+          placeholder={l.labor ? 'Servicios de la labor' : 'Código SAP o nombre'}
+          clearable
+          empty={l.labor ? 'Esta labor no tiene servicios vigentes' : 'Sin coincidencias'}
+          onChange={key => recode(applyService(data.services, coding, data.services.find(x => serviceKey(x) === key && isActive(x))))}
+          footer={
+            l.labor ? (
+              <button type="button" className="link-btn sm" onClick={() => recode(applyLabor(data.services, coding, ''))}>
+                Limpiar labor y buscar en todos los servicios
+              </button>
+            ) : undefined
+          }
         />
-        <Field label="Nombre de la actividad" className="span-2" hint={svc && l.activity !== svc.name ? `Oficial: «${svc.name}»` : undefined}>
+        {historic && serviceKey(l) === original && (
+          <p className="span-2 muted hist-note">
+            <TriangleAlert size={14} /> Codificación histórica (el servicio ya no está vigente). Se conserva tal cual; para cambiarla, elija un servicio vigente.
+          </p>
+        )}
+        <Field label="Nombre de la actividad" className="span-2" hint={<ActivityHint services={data.services} c={coding} onChange={recode} />}>
           <input value={l.activity} maxLength={45} onChange={e => setL({ ...l, activity: e.target.value })} />
         </Field>
         <Field label={`Cantidad · ${l.unit || 'UM'}`}>
-          <input {...selectOnFocus} className="qty-big" inputMode="decimal" aria-label="Cantidad del renglón" value={l.quantity} onChange={e => setL({ ...l, quantity: cleanQty(e.target.value) })} />
+          <input ref={qtyRef} {...selectOnFocus} className="qty-big" inputMode="decimal" aria-label="Cantidad del renglón" value={l.quantity} onChange={e => (setQtyUnit(undefined), setL({ ...l, quantity: cleanQty(e.target.value) }))} />
         </Field>
       </div>
     </Modal>

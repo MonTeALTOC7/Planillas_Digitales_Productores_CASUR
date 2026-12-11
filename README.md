@@ -2,7 +2,7 @@
 
 Aplicación web instalable (PWA) para elaborar el **Informe diario de labores manuales realizadas** (formato CS-LAG-for-009, Marzo-2023, Versión N° 00) de la zona de productores. Funciona sin conexión; los datos se guardan en IndexedDB del navegador de cada dispositivo. Se publica únicamente en GitHub Pages. El código de un **catálogo central** (Supabase, proyecto independiente) está incluido pero **desactivado en esta versión**: la compilación publicada no contacta ningún servidor y numera de forma local. No se conecta a nómina y no calcula salarios ni costos.
 
-Versión 0.3.0.
+Versión 0.3.1.
 
 ## Ejecutar
 
@@ -123,6 +123,16 @@ Se adoptó la planilla **pendiente de número**, que no deja huecos ni duplica. 
 
 Los proyectos gratuitos se pausan tras 7 días sin actividad; la aplicación sigue funcionando con la copia local y las planillas quedan pendientes de número hasta reactivarlo.
 
+## Codificación de labores (V0.3.1)
+
+La identidad de un servicio es **Labor + SAP + UM** (nunca el SAP solo; p. ej., ALR 19074 MJO/PAQ y CQM/CQP 17009). La captura inicial, la asignación colectiva y el editor de renglón comparten una sola lógica (`src/data/coding.ts`):
+
+- Al elegir una **labor** con un único servicio vigente se completan, en una sola operación, SAP, nombre oficial y UM. Con varios servicios se listan **solo los de esa labor**, y se limpian servicio, descripción y UM anteriores. Con labor elegida, la lista ofrece «Limpiar labor y buscar en todos los servicios».
+- Sin labor se puede buscar por SAP o nombre en todos los servicios vigentes; al elegir uno se completan labor, descripción y UM.
+- El nombre de la actividad se completa desde el servicio y es editable; al cambiar de servicio se sustituye por el nombre oficial (la anterior se puede recuperar), y «Restaurar nombre oficial» no toca labor, SAP ni UM.
+- Al cambiar la UM se limpia la cantidad y se enfoca el campo; con la misma UM se conserva. Nunca se convierten unidades.
+- Guardar valida Labor + SAP + UM contra el catálogo vigente. Un renglón histórico (servicio inexistente o inactivo) se conserva, se puede consultar y exportar sin cambios, y solo exige una combinación vigente si se modifica su codificación.
+
 ## Documentos
 
 PDF, Excel y PNG en carta horizontal (279,4 × 215,9 mm), una página, 28 renglones, 9 columnas, consecutivo en rojo y firmas ELABORÓ / REVISA / APRUEBA con el código del responsable. El Excel es editable. El **PNG** (2640 × 2040 px, 240 ppp con metadatos de resolución) se genera rasterizando el mismo PDF oficial con pdf.js, no es una captura de pantalla; tiene el mismo nombre de archivo que el PDF y no incluye información de remesa. La vista previa, la impresión y la exportación funcionan sin conexión; *Compartir* usa el menú del sistema cuando existe y, si no, descarga el archivo.
@@ -151,6 +161,7 @@ L=tests/fixtures/sinteticos/enlace-instancia.txt
 node scripts/instance-link.mjs tests/fixtures/sinteticos/trabajadores.json $B > $L
 node tests/e2e.cjs $B $L test-results            # regresión funcional
 node tests/v030.cjs $B $L test-results           # remesa, arrastre, cantidades, panel, desbordamiento, PNG
+node tests/codificacion.cjs $B $L test-results   # codificación Labor + SAP + UM
 node tests/integridad.cjs $B $L test-results     # respaldo, restauración, restablecer, concurrencia, modo de numeración
 VITE_CENTRAL_ENABLED=1 npx vite build --outDir dist-central && npx vite preview --outDir dist-central --port 4174 &
 node tests/central.cjs http://localhost:4174/Planillas_Digitales_Productores_CASUR/ test-results   # numeración central (código desactivado en producción)
