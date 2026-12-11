@@ -184,7 +184,7 @@ const rowsText = p => p.locator('.sheet-table tbody tr').allInnerTexts();
   await p.screenshot({ path: path.join(OUT, 'despues-editor-gco.png') });
   await choose(p, MODAL, 'Labor', 'MAN');
   const manM = await options(p, MODAL, 'Servicio SAP');
-  ok('12c. Editor: MAN muestra solo sus 3 servicios y limpia servicio, descripción y cantidad (UM indefinida)', manM.length === 3 && (await val(p, MODAL, 'Servicio SAP')) === '' && (await act(p, MODAL).inputValue()) === '' && (await qty(p, MODAL).inputValue()) === '', manM.join(' | '));
+  ok('12c. Editor: MAN muestra solo sus 3 servicios, limpia servicio y descripción y conserva la cantidad temporalmente (UM pendiente)', manM.length === 3 && (await val(p, MODAL, 'Servicio SAP')) === '' && (await act(p, MODAL).inputValue()) === '' && (await qty(p, MODAL).inputValue()) === '0.60', manM.join(' | '));
   await combo(p, MODAL, 'Servicio SAP').locator('input').click();
   await p.screenshot({ path: path.join(OUT, 'despues-editor-man-abierto.png') });
   const popBox = await p.locator(`${MODAL} .combo-pop`).boundingBox();
@@ -306,6 +306,80 @@ const rowsText = p => p.locator('.sheet-table tbody tr').allInnerTexts();
   await p.waitForTimeout(600);
   ok('17g. Al modificar la codificación se exige un servicio vigente (ZGC 21018 sí es válido)', (await reports(p)).find(r => r.number === 'A179991').lines[0].sap === '21018');
   await ctx.close();
+
+  /* ---------- V0.3.1 (revisión): cantidad pendiente de UM y excepción histórica por renglón ---------- */
+  ({ ctx, p } = await open(b));
+  await choose(p, CAP, 'Labor', 'GCO'); // HA
+  await qty(p, CAP).fill('0.60');
+  await choose(p, CAP, 'Labor', 'MAN'); // varios servicios: UM pendiente
+  ok('21. Labor con varios servicios: la cantidad se conserva temporalmente hasta elegir servicio', (await qty(p, CAP).inputValue()) === '0.60' && (await val(p, CAP, 'Servicio SAP')) === '');
+  await choose(p, CAP, 'Servicio SAP', '12007'); // HA = UM anterior
+  ok('21b. UM definitiva coincide (HA): se conserva la cantidad', (await qty(p, CAP).inputValue()) === '0.60');
+  await choose(p, CAP, 'Labor', 'GCO');
+  await choose(p, CAP, 'Labor', 'MAN');
+  await choose(p, CAP, 'Servicio SAP', '12005'); // QQ ≠ HA
+  ok('21c. UM definitiva distinta (QQ): se limpia la cantidad y se enfoca el campo', (await qty(p, CAP).inputValue()) === '' && (await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Cantidad', null, { timeout: 2000 }).then(() => true, () => false)));
+  await choose(p, CAP, 'Labor', 'GCO');
+  await qty(p, CAP).fill('0.60');
+  await choose(p, CAP, 'Labor', 'MAN');
+  await choose(p, CAP, 'Labor', 'ALR'); // otra labor con varios servicios: la UM original (HA) sigue siendo la referencia
+  await choose(p, CAP, 'Servicio SAP', '19074', 'MJO');
+  ok('21d. Pasar por varias labores pendientes no reutiliza una cantidad de otra UM (HA → MJO)', (await qty(p, CAP).inputValue()) === '');
+  await choose(p, CAP, 'Labor', 'GCO');
+  await qty(p, CAP).fill('0.60');
+  await choose(p, CAP, 'Labor', 'MAN');
+  await qty(p, CAP).fill('3');
+  await choose(p, CAP, 'Servicio SAP', '12005');
+  ok('21e. Una cantidad digitada mientras la UM está pendiente se conserva al elegir el servicio', (await qty(p, CAP).inputValue()) === '3');
+  await ctx.close();
+
+  // Editor individual: mismo comportamiento
+  ({ ctx, p } = await open(b));
+  await setBase(p, 1);
+  await choose(p, CAP, 'Labor', 'GCO');
+  await qty(p, CAP).fill('0.60');
+  await add(p, 1);
+  await editRow(p, 0);
+  await choose(p, MODAL, 'Labor', 'MAN');
+  ok('22. Editor: labor con varios servicios conserva temporalmente la cantidad', (await qty(p, MODAL).inputValue()) === '0.60');
+  await choose(p, MODAL, 'Servicio SAP', '12007');
+  ok('22b. Editor: UM definitiva igual (HA) conserva la cantidad', (await qty(p, MODAL).inputValue()) === '0.60');
+  await choose(p, MODAL, 'Labor', 'GCO');
+  await choose(p, MODAL, 'Labor', 'MAN');
+  await choose(p, MODAL, 'Servicio SAP', '12005');
+  ok('22c. Editor: UM definitiva distinta (QQ) limpia la cantidad', (await qty(p, MODAL).inputValue()) === '');
+  await p.getByRole('button', { name: 'Cancelar' }).click();
+  await ctx.close();
+
+  // Excepción histórica: por renglón original (UID + Labor|SAP|UM)
+  for (const [num, uid, tag] of [['A179981', 'hist-uid-1', 'con UID'], ['A179982', undefined, 'sin UID (registro antiguo)']]) {
+    ({ ctx, p } = await open(b));
+    const rec = { number: num, date: '2026-12-01', author: 'Carlos Tijerino', authorCode: '6137', status: 'vigente', createdAt: 1, updatedAt: 1, lines: [{ ...(uid ? { uid } : {}), worker: { code: '2-090101', shortCode: '90101', name: 'ANA ALFA', fullName: 'ANA ALFA' }, farm: '993', lot: '37', labor: 'MAN', sap: '12007', unit: 'HA', activity: 'Histórica', quantity: '1.00' }] };
+    await idb(p, 'reports', `t.add(${JSON.stringify(rec)}); done(1);`);
+    await idb(p, 'services', `const g = t.get(['MAN','12007','HA']); g.onsuccess = () => { t.put({ ...g.result, active: false }); done(1); };`);
+    await p.reload();
+    await p.waitForSelector('.worker');
+    await p.getByRole('button', { name: /Planillas guardadas/ }).click();
+    await p.getByRole('button', { name: `Acciones de ${num}` }).click();
+    await p.getByRole('menuitem', { name: 'Editar' }).click();
+    await p.waitForSelector('.sheet-table tbody tr');
+    await editRow(p, 0);
+    await qty(p, MODAL).fill('2');
+    await p.getByRole('button', { name: 'Aplicar' }).click();
+    await p.getByRole('button', { name: /^Guardar$/ }).click();
+    await p.waitForTimeout(700);
+    const st1 = (await reports(p)).find(r => r.number === num);
+    ok(`23. ${tag}: el renglón histórico original se conserva (MAN 12007 HA) al guardar`, st1.lines.length === 1 && st1.lines[0].sap === '12007' && st1.lines[0].quantity === '2.00');
+    await editRow(p, 0);
+    await p.getByRole('button', { name: 'Duplicar', exact: true }).click();
+    await p.waitForSelector(MODAL, { state: 'detached' });
+    ok(`23b. ${tag}: duplicar el histórico crea un segundo renglón en el borrador`, (await p.locator('.sheet-table tbody tr').count()) === 2);
+    await p.getByRole('button', { name: /^Guardar$/ }).click();
+    await p.waitForSelector('.toast:has-text("inactivo")', { timeout: 5000 }).catch(() => {});
+    const st2 = (await reports(p)).find(r => r.number === num);
+    ok(`23c. ${tag}: el duplicado NO se guarda (servicio inactivo); la planilla sigue con 1 renglón`, st2.lines.length === 1 && (await p.locator('.toast', { hasText: /Renglón 2: el servicio MAN · 12007 · HA está inactivo/ }).count()) >= 1);
+    await ctx.close();
+  }
 
   // 16. Preferencias antiguas
   ({ ctx, p } = await open(b));

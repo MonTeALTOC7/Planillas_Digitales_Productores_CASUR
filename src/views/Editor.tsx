@@ -14,12 +14,12 @@ import { Field, Menu, Modal, selectOnFocus, useConfirm, useMedia, useToast } fro
 import { db } from '../data/db';
 
 export const MAX_LINES = 28;
-type Capture = { farm: string; lot: string; labor: string; service: string; activity: string; quantity: string; displaced?: string };
+type Capture = { farm: string; lot: string; labor: string; service: string; activity: string; quantity: string; displaced?: string; qtyUnit?: string };
 const capCoding = (c: Capture): Coding => {
   const [, sap = '', unit = ''] = c.service.split('|');
-  return { labor: c.labor, sap, unit, activity: c.activity, quantity: c.quantity, displaced: c.displaced };
+  return { labor: c.labor, sap, unit, activity: c.activity, quantity: c.quantity, displaced: c.displaced, qtyUnit: c.qtyUnit };
 };
-const fromCoding = (c: Capture, k: Coding): Capture => ({ ...c, labor: k.labor, service: k.sap ? serviceKey(k) : '', activity: k.activity, quantity: k.quantity, displaced: k.displaced });
+const fromCoding = (c: Capture, k: Coding): Capture => ({ ...c, labor: k.labor, service: k.sap ? serviceKey(k) : '', activity: k.activity, quantity: k.quantity, displaced: k.displaced, qtyUnit: k.qtyUnit });
 const CAPTURE_KEY = 'casur.capture.v2';
 
 export type OutputKind = 'preview' | 'pdf' | 'png' | 'xlsx' | 'print' | 'share';
@@ -102,7 +102,7 @@ export function Editor(p: Props) {
   function recode(next: Coding) {
     const prev = capCoding(cap);
     setCap(c => fromCoding(c, next));
-    if (next.sap && next.unit !== prev.unit) setTimeout(() => qtyRef.current?.focus(), 30);
+    if (next.sap && !next.quantity && next.unit !== prev.unit) setTimeout(() => qtyRef.current?.focus(), 30);
   }
   const chooseLabor = (code: string) => recode(applyLabor(data.services, capCoding(cap), code));
   const chooseService = (key: string) => recode(applyService(data.services, capCoding(cap), data.services.find(x => serviceKey(x) === key && isActive(x))));
@@ -412,7 +412,7 @@ export function Editor(p: Props) {
           </Field>
             <Field label="Cantidad" className="qty-field">
               <div className="qty-input">
-                <input ref={qtyRef} {...selectOnFocus} inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value) }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
+                <input ref={qtyRef} {...selectOnFocus} inputMode="decimal" value={cap.quantity} onChange={e => setCap(c => ({ ...c, quantity: cleanQty(e.target.value), qtyUnit: undefined }))} placeholder="0.00" aria-label="Cantidad" onKeyDown={e => e.key === 'Enter' && add()} />
                 <span className="unit">{service?.unit || 'UM'}</span>
               </div>
             </Field>
@@ -776,6 +776,7 @@ function ActivityHint({ services, c, onChange }: { services: Service[]; c: Codin
 function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate }: { data: Data; line: Line; index: number; onClose: () => void; onSave: (l: Line) => void; onDelete: () => void; onDuplicate: () => void }) {
   const [l, setL] = useState<Line>(structuredClone(line));
   const [displaced, setDisplaced] = useState<string | undefined>();
+  const [qtyUnit, setQtyUnit] = useState<string | undefined>();
   const farm = data.farms.find(f => f.code === l.farm);
   const toast = useToast();
   const qtyRef = useRef<HTMLInputElement>(null);
@@ -784,14 +785,15 @@ function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate 
     if (!o.some(x => x.value === l.worker.code)) o.unshift({ value: l.worker.code, label: l.worker.name, detail: lineWorkerCode(l), search: '' });
     return o;
   }, [data.workers]);
-  const coding: Coding = { labor: l.labor, sap: l.sap, unit: l.unit, activity: l.activity, quantity: l.quantity, displaced };
+  const coding: Coding = { labor: l.labor, sap: l.sap, unit: l.unit, activity: l.activity, quantity: l.quantity, displaced, qtyUnit };
   const original = serviceKey(line);
   const historic = !!line.sap && isHistoric(data.services, line);
   /** Misma lógica que la captura inicial: labor, SAP, descripción y UM cambian en una sola operación. */
   const recode = (next: Coding) => {
     setL(x => ({ ...x, labor: next.labor, sap: next.sap, unit: next.unit, activity: next.activity, quantity: next.quantity }));
     setDisplaced(next.displaced);
-    if (next.sap && next.unit !== l.unit) setTimeout(() => qtyRef.current?.focus(), 30);
+    setQtyUnit(next.qtyUnit);
+    if (next.sap && !next.quantity && next.unit !== l.unit) setTimeout(() => qtyRef.current?.focus(), 30);
   };
   const svcOpts = useMemo(() => {
     const o = serviceOptions(data.services, l.labor);
@@ -877,7 +879,7 @@ function LineEditor({ data, line, index, onClose, onSave, onDelete, onDuplicate 
           <input value={l.activity} maxLength={45} onChange={e => setL({ ...l, activity: e.target.value })} />
         </Field>
         <Field label={`Cantidad · ${l.unit || 'UM'}`}>
-          <input ref={qtyRef} {...selectOnFocus} className="qty-big" inputMode="decimal" aria-label="Cantidad del renglón" value={l.quantity} onChange={e => setL({ ...l, quantity: cleanQty(e.target.value) })} />
+          <input ref={qtyRef} {...selectOnFocus} className="qty-big" inputMode="decimal" aria-label="Cantidad del renglón" value={l.quantity} onChange={e => (setQtyUnit(undefined), setL({ ...l, quantity: cleanQty(e.target.value) }))} />
         </Field>
       </div>
     </Modal>

@@ -14,6 +14,8 @@ export type Coding = {
   quantity: string;
   /** Descripción personalizada desplazada por un cambio de servicio (para poder recuperarla). */
   displaced?: string;
+  /** UM a la que pertenece la cantidad mientras no haya servicio elegido (labor con varios servicios). */
+  qtyUnit?: string;
 };
 
 export const isActive = (s: Service) => s.active !== false;
@@ -26,8 +28,17 @@ export const findActiveService = (services: Service[], c: { labor: string; sap: 
 };
 export const officialName = (services: Service[], c: { labor: string; sap: string; unit: string }) => findService(services, c)?.name;
 
-/** Cantidad al cambiar de unidad: se limpia si la UM cambió; se conserva si es la misma (o aún no había UM). */
-const keepQty = (prevUnit: string, nextUnit: string, qty: string) => (prevUnit && prevUnit !== nextUnit ? '' : qty);
+/**
+ * Cantidad al cambiar de servicio/labor. La cantidad pertenece a una UM: si la UM definitiva cambia se limpia;
+ * si coincide se conserva. Mientras no haya servicio (labor con varios), la cantidad y su UM anterior se conservan
+ * temporalmente (qtyUnit) hasta elegir el servicio; nunca se reutiliza una cantidad de otra UM.
+ */
+const qtyRule = (c: Coding, nextUnit: string): { quantity: string; qtyUnit?: string } => {
+  const basis = c.unit || c.qtyUnit || '';
+  if (!c.quantity) return { quantity: c.quantity };
+  if (!nextUnit) return { quantity: c.quantity, qtyUnit: basis || undefined };
+  return { quantity: basis && basis !== nextUnit ? '' : c.quantity };
+};
 
 /** Descripción personalizada actual (distinta del nombre oficial del servicio actual), si la hay. */
 const customOf = (services: Service[], c: Coding) => (c.activity.trim() && c.activity !== (officialName(services, c) ?? '') ? c.activity : undefined);
@@ -37,21 +48,21 @@ export function applyLabor(services: Service[], c: Coding, labor: string): Codin
   // Misma labor: sin cambios, salvo que el servicio actual no sea vigente (se vuelve a resolver).
   if (labor === c.labor && (!c.sap || findActiveService(services, c))) return c;
   const displaced = customOf(services, c) || c.displaced;
-  if (!labor) return { labor: '', sap: '', unit: '', activity: '', quantity: keepQty(c.unit, '', c.quantity), displaced };
+  if (!labor) return { labor: '', sap: '', unit: '', activity: '', ...qtyRule(c, ''), displaced };
   const own = servicesOfLabor(services, labor);
   if (own.length === 1) {
     const s = own[0];
-    return { labor, sap: s.sap, unit: s.unit, activity: s.name, quantity: keepQty(c.unit, s.unit, c.quantity), displaced };
+    return { labor, sap: s.sap, unit: s.unit, activity: s.name, ...qtyRule(c, s.unit), displaced };
   }
-  return { labor, sap: '', unit: '', activity: '', quantity: keepQty(c.unit, '', c.quantity), displaced };
+  return { labor, sap: '', unit: '', activity: '', ...qtyRule(c, ''), displaced };
 }
 
 /** Selecciona un servicio (Labor + SAP + UM): completa labor, descripción oficial y UM. */
 export function applyService(services: Service[], c: Coding, s: Service | undefined): Coding {
   const displaced = customOf(services, c) || c.displaced;
-  if (!s) return { labor: c.labor, sap: '', unit: '', activity: '', quantity: keepQty(c.unit, '', c.quantity), displaced };
+  if (!s) return { labor: c.labor, sap: '', unit: '', activity: '', ...qtyRule(c, ''), displaced };
   if (serviceKey(s) === serviceKey(c)) return c; // mismo servicio: se conserva la descripción personalizada
-  return { labor: s.labor, sap: s.sap, unit: s.unit, activity: s.name, quantity: keepQty(c.unit, s.unit, c.quantity), displaced };
+  return { labor: s.labor, sap: s.sap, unit: s.unit, activity: s.name, ...qtyRule(c, s.unit), displaced };
 }
 
 /** «Restaurar nombre oficial»: no modifica labor, SAP ni UM. */
@@ -93,3 +104,33 @@ export function validateLineCoding(services: Service[], l: Line, allowHistoric?:
 }
 
 export const isHistoric = (services: Service[], l: { labor: string; sap: string; unit: string }) => !findActiveService(services, l);
+
+/**
+ * Excepción para servicios históricos, asociada a CADA renglón original (UID + Labor|SAP|UM), no a la planilla.
+ * Un renglón nuevo o duplicado (UID distinto) nunca hereda la excepción. Los registros antiguos sin UID se
+ * emparejan por trabajador + combinación, una sola vez por renglón original (un duplicado idéntico no cabe).
+ * Devuelve, por cada renglón del borrador, las combinaciones históricas que puede conservar.
+ */
+export function historicAllowances(stored: Line[], draft: Line[]): Set<string>[] {
+  const byUid = new Map<string, string>();
+  const pool = new Map<string, number>();
+  for (const l of stored) {
+    if (l.uid) byUid.set(l.uid, serviceKey(l));
+    else {
+      const sig = `${l.worker?.code}|${serviceKey(l)}`;
+      pool.set(sig, (pool.get(sig) || 0) + 1);
+    }
+  }
+  return draft.map(l => {
+    const key = serviceKey(l);
+    if (l.uid && byUid.get(l.uid) === key) return new Set([key]);
+    if (!l.uid || !byUid.has(l.uid)) {
+      const sig = `${l.worker?.code}|${key}`;
+      if ((pool.get(sig) || 0) > 0) {
+        pool.set(sig, pool.get(sig)! - 1);
+        return new Set([key]);
+      }
+    }
+    return new Set<string>();
+  });
+}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ClipboardList, Download, Files, Plus, RefreshCw, Users, WifiOff, Check, CloudOff, Cloud } from 'lucide-react';
-import { db, serviceKey, today, uid, type Report } from './data/db';
-import { validateLineCoding } from './data/coding';
+import { db, today, uid, type Report } from './data/db';
+import { historicAllowances, validateLineCoding } from './data/coding';
 import { useData, type Data } from './data/store';
 import { initialize } from './data/seed';
 import { applyInstance, decodeInstance, takeInstanceFromLocation } from './data/institutional';
@@ -178,7 +178,7 @@ function App() {
   }
 
   /* ---------- Guardar ---------- */
-  function validate(r: Report, historic: Set<string>): string | null {
+  function validate(r: Report, historic: Set<string>[]): string | null {
     if (!r.author || !r.authorCode) return 'Seleccione el responsable que elaboró la planilla.';
     if (!r.lines.length) return 'Agregue al menos un registro.';
     if (r.lines.length > MAX_LINES) return `La planilla admite un máximo de ${MAX_LINES} registros.`;
@@ -189,7 +189,7 @@ function App() {
       const f = data.farms.find(x => x.code === l.farm);
       if (f && !f.lots.includes(l.lot)) return `${n}: la suerte ${l.lot} no pertenece a la hacienda ${l.farm}.`;
       // Labor + SAP + UM debe existir y estar vigente; solo se conserva una combinación histórica ya guardada.
-      const ci = validateLineCoding(data.services, l, historic);
+      const ci = validateLineCoding(data.services, l, historic[i]);
       if (ci) return `${n}: ${ci}.`;
       if (!l.activity.trim()) return `${n}: falta el nombre de la actividad.`;
       if (l.quantity === '' || !Number.isFinite(Number(l.quantity)) || Number(l.quantity) < 0) return `${n}: la cantidad no es válida.`;
@@ -201,7 +201,7 @@ function App() {
     if (draft.status === 'anulada') return draft;
     // Combinaciones históricas del registro ya guardado (servicio inactivo/inexistente): se conservan sin modificar.
     const stored = draft.id ? await db.reports.get(draft.id) : undefined;
-    const err = validate(draft, new Set((stored?.lines || []).map(l => serviceKey(l))));
+    const err = validate(draft, historicAllowances(stored?.lines || [], draft.lines));
     if (err) {
       toast(err, { kind: 'error' });
       return null;
